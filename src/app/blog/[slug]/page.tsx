@@ -85,7 +85,7 @@ export default async function BlogPostPage({ params }: ArticleParams) {
             initialContent={post}
             initialLocale="zh-CN"
             relatedSlot={relatedEnabled ? (
-                <Suspense fallback={null}>
+                <Suspense key="related" fallback={null}>
                     <RelatedPosts slug={slug} locale={locale} seriesId={post.series?.id} />
                 </Suspense>
             ) : undefined}
