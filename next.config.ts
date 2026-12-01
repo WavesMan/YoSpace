@@ -44,6 +44,13 @@ const nextConfig: NextConfig = {
       allowedOrigins: serverActionsAllowedOrigins.length > 0 ? serverActionsAllowedOrigins : undefined,
     },
   } as NonNullable<NextConfig['experimental']>,
+  async rewrites() {
+    // NOTE: 仅本地开发启用统计 mock；生产构建不会注册该代理，避免影响 EdgeOne 的 /_eo 路由
+    if (process.env.NODE_ENV !== 'development' || process.env.NEXT_PUBLIC_ANALYTICS_DEV !== 'true') {
+      return [];
+    }
+    return [{ source: '/_eo/:path*', destination: 'http://127.0.0.1:8788/_eo/:path*' }];
+  },
 };
 
 export default nextConfig;
