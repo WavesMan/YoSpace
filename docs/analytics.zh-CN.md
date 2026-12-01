@@ -124,6 +124,19 @@ curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archi
 4. 手动调用归档接口，返回 `{ ok: true, archived: [...] }`；COS 中应出现 `stats/daily/`、`stats/backups/`、`stats/current.json`。
 5. 重复调用归档接口，HLL 与每日数据不应重复放大。
 
+## 本地验证
+
+```bash
+node scripts/analytics-smoke.mjs
+node scripts/analytics-archive-smoke.mjs
+pnpm exec vitest run src/utils/analytics/pageView.test.ts src/components/Common/Footer/Footer.test.tsx
+pnpm lint
+pnpm build
+```
+
+- 两个 smoke 脚本通过 data URL 导入边缘函数真实源码，分别验证 HLL/日期/路径与归档/COS 写入流程。
+- `pnpm build` 验证前端类型与生产构建；边缘函数本身由 EdgeOne 在部署时打包。
+
 ## 已知限制
 
 - KV 读改写不是原子操作，多边缘节点并发时可能少量少计。
