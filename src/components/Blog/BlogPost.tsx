@@ -53,6 +53,7 @@ const BlogPost: React.FC<BlogPostProps> = ({ initialContent, initialLocale, init
     // NOTE: 阅读量是聚合计数，接口失败或未启用统计时保持隐藏，不阻塞正文渲染
     useEffect(() => {
         if (!slug || process.env.NEXT_PUBLIC_ANALYTICS_ENABLED === 'false') return;
+        if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_ANALYTICS_DEV !== 'true') return;
         const controller = new AbortController();
         fetch(`/_eo/post-stats?slug=${encodeURIComponent(slug)}`, { signal: controller.signal })
             .then((response) => (response.ok ? response.json() : null))

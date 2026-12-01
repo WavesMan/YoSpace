@@ -16,10 +16,12 @@ vi.mock('next/navigation', () => ({
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe('Footer', () => {
   it('展示服务端返回的累计访客数', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ANALYTICS_DEV', 'true');
     localStorage.setItem('locale', 'zh-CN');
     Object.defineProperty(window, 'matchMedia', {
       writable: true,

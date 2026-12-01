@@ -104,6 +104,7 @@ const Footer = () => {
     // NOTE: 访问统计只展示聚合 UV，不包含任何个人可识别信息；接口失败时直接隐藏
     useEffect(() => {
         if (process.env.NEXT_PUBLIC_ANALYTICS_ENABLED === 'false') return;
+        if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_ANALYTICS_DEV !== 'true') return;
         const controller = new AbortController();
         fetch('/_eo/site-stats', { signal: controller.signal })
             .then((response) => (response.ok ? response.json() : null))
