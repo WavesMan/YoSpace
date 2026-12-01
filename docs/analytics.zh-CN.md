@@ -31,6 +31,7 @@ docs/analytics.zh-CN.md
 浏览器 AnalyticsTracker
   → POST /_eo/track
       → KV 日分片 d_YYYYMMDD_0..7   # PV、路径、来源、国家、设备、日 UV
+      → KV 省份/城市聚合            # 仅 CN：regionCode、regionName、cityName
       → KV hll_all_0..7             # 累计 UV
       → KV post_<hash>              # 文章累计阅读量
       → 首次访问后触发懒归档
@@ -41,7 +42,23 @@ docs/analytics.zh-CN.md
 
 Footer      → GET /_eo/site-stats
 文章详情页  → GET /_eo/post-stats?slug=
+统计面板    → GET /_eo/dashboard（今日 KV + 最近 30 天 COS）
 ```
+
+## 统计面板
+
+访问 `/stats`，或点击 Footer 的「本站有 xxx 人来访过」进入。
+
+- 概览卡片：累计访客、今日 PV/UV、本月 UV。
+- 访问趋势：卡片展示最近 14 天（窄屏 7 天），「查看全部」弹窗展示完整 30 天表格。
+- 热门页面、来源渠道、设备、文章阅读排行：卡片只展示前 5 项，更多数据在弹窗中滚动查看。
+- 超过 10 项的弹窗提供搜索框；无匹配时显示明确空状态。
+- 国家/地区拆成两组：
+  - **国内省份**：按 EO 返回的 `regionCode` 聚合，使用内置双语省名映射；点击「城市」进入第二层，查看 `cityName` 明细。
+  - **国外国家/地区**：按国家代码聚合，使用 `Intl.DisplayNames` 本地化。
+- 弹窗使用原生 `<dialog>`：焦点进入弹窗、Escape 关闭、点击遮罩关闭、关闭后焦点归还触发元素、打开时锁定背景滚动。
+
+面板只展示聚合数据，不包含单个访客、IP 或完整 User-Agent。
 
 ## EdgeOne 配置
 
