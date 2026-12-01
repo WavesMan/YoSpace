@@ -7,7 +7,7 @@
  *
  * 依赖方向：
  *   - KV：通过 STATS_KV 绑定读取与写入；绑定缺失时调用方应降级为空统计。
- *   - COS：只在归档流程中使用，凭证来自环境变量，不写入日志。
+ *   - 归档：使用 Blob（@edgeone/pages-blob），凭证由构建注入，不写入日志。
  */
 
 export const SHARD_COUNT = 8;
@@ -234,7 +234,11 @@ export function incrementBucket(map, key, limit) {
 
 /** 读取 KV 绑定；绑定名固定为 STATS_KV。 */
 export function getKv(context) {
-  const binding = globalThis.STATS_KV || context?.env?.STATS_KV;
+  const binding =
+    globalThis.STATS_KV ||
+    context?.env?.STATS_KV ||
+    context?.bindings?.STATS_KV ||
+    context?.STATS_KV;
   if (!binding || typeof binding.get !== 'function' || typeof binding.put !== 'function') return null;
   return binding;
 }
@@ -378,38 +382,42 @@ export async function recordPageView(kv, input) {
 export async function archivePending(context, options = {}) {
   const kv = getKv(context);
   if (!kv) return { ok: false, error: 'kv_missing' };
-  if (!readCosConfig(context.env)) return { ok: false, error: 'cos_not_configured' };
+
+  const backend = options.backend || (await createBlobArchive(context?.env));
+  if (!backend) return { ok: false, error: 'blob_unavailable' };
 
   const today = formatDate(new Date());
   if (options.date) {
-    const result = await archiveDate(context, kv, options.date);
-    return { ok: result.ok, archived: [result] };
+    const result = await archiveDate(kv, options.date, backend);
+    return { ok: result.ok, backend: backend.kind, archived: [result] };
   }
 
   const yesterday = addDays(today, -1);
   let last = await kv.get('meta_archive_date');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(last || '')) last = addDays(yesterday, -1);
-  if (last >= yesterday) return { ok: true, skipped: true, archived: [] };
+  if (last >= yesterday) return { ok: true, backend: backend.kind, skipped: true, archived: [] };
 
   const earliest = addDays(yesterday, -(KV_RETENTION_DAYS - 1));
   const start = addDays(last, 1) < earliest ? earliest : addDays(last, 1);
   const archived = [];
   for (let date = start; date <= yesterday; date = addDays(date, 1)) {
-    const result = await archiveDate(context, kv, date);
+    const result = await archiveDate(kv, date, backend);
     archived.push(result);
     if (!result.ok) break;
   }
-  await deleteOldShards(kv, today);
-  return { ok: archived.every((item) => item.ok), archived };
+  // 只有确认归档成功的日期才允许清理分片，避免归档失败后丢数据
+  const lastArchived = await kv.get('meta_archive_date');
+  await deleteOldShards(kv, today, lastArchived);
+  return { ok: archived.every((item) => item.ok), backend: backend.kind, archived };
 }
 
 /**
  * 汇总统计面板所需数据。
  *
- * 今日数据来自 KV，历史日数据来自 COS；只返回聚合结果，
+ * 今日数据来自 KV，历史日数据来自 Blob；只返回聚合结果，
  * 不包含单个访客、IP 或 User-Agent。
  */
-export async function buildDashboard(context, days = 14) {
+export async function buildDashboard(context, days = 14, options = {}) {
   const kv = getKv(context);
   if (!kv) return { ok: false, error: 'kv_missing' };
 
@@ -419,6 +427,7 @@ export async function buildDashboard(context, days = 14) {
   const hllAll = await readHllGroup(kv, 'hll_all');
   const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
   const postCounters = await listPostCounters(kv);
+  const archive = options.backend || (await createBlobArchive(context?.env));
 
   const posts = {};
   for (const [key, value] of Object.entries(postCounters)) {
@@ -457,8 +466,14 @@ export async function buildDashboard(context, days = 14) {
     await Promise.all(
       dates.map(async (date) => {
         if (date === today) return { date, pv: todayRaw.pv, uv: todayRaw.uv };
-        const cached = await getCosJson(context.env, `stats/daily/${date}.json`);
-        return cached ? { date, pv: Number(cached.pv) || 0, uv: Number(cached.uv) || 0 } : null;
+        const cached = archive ? await archive.getJson(`daily/${date}.json`) : null;
+        if (cached) return { date, pv: Number(cached.pv) || 0, uv: Number(cached.uv) || 0 };
+        // 归档尚未完成或归档后端不可用时，退回归档保留期内的 KV 数据
+        if (date >= addDays(today, -KV_RETENTION_DAYS)) {
+          const recent = await readDailyFromKv(kv, date);
+          if (recent.pv > 0) return { date, pv: recent.pv, uv: recent.uv };
+        }
+        return null;
       })
     )
   ).filter(Boolean);
@@ -538,19 +553,19 @@ async function updatePostCounter(kv, slug) {
   await kv.put(key, String(count + 1));
 }
 
-async function archiveDate(context, kv, date) {
+async function archiveDate(kv, date, backend) {
   const base = date.replace(/-/g, '');
   const docs = await Promise.all(
     Array.from({ length: SHARD_COUNT }, (_, shard) => kv.get(`d_${base}_${shard}`))
   );
   if (docs.every((raw) => !raw)) {
     await kv.put('meta_archive_date', date);
-    return { date, ok: true, skipped: true };
+    return { date, ok: true, backend: backend.kind, skipped: true };
   }
 
   const merged = mergeDailyDocs(docs);
   const month = date.slice(0, 7).replace('-', '');
-  // 先写入月 HLL，再做快照；HLL 合并幂等，COS 失败后重跑不会放大
+  // 先写入月 HLL，再做快照；HLL 合并幂等，归档失败后重跑不会放大
   await updateMonthlyHll(kv, month, merged.uvByShard);
   const hllAll = await readHllGroup(kv, 'hll_all');
   const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
@@ -587,17 +602,21 @@ async function archiveDate(context, kv, date) {
     },
   };
 
-  const dailyResult = await putCosJson(context.env, `stats/daily/${date}.json`, JSON.stringify(daily));
-  if (!dailyResult.ok) return { date, ok: false, stage: 'daily', cos: dailyResult };
-  const backupResult = await putCosJson(context.env, `stats/backups/${date}.json`, JSON.stringify(snapshot));
-  if (!backupResult.ok) return { date, ok: false, stage: 'backup', cos: backupResult };
-  const currentResult = await putCosJson(context.env, 'stats/current.json', JSON.stringify(snapshot));
-  if (!currentResult.ok) return { date, ok: false, stage: 'current', cos: currentResult };
+  const dailyResult = await backend.putJson(`daily/${date}.json`, JSON.stringify(daily));
+  if (!dailyResult.ok) return { date, ok: false, backend: backend.kind, stage: 'daily', archive: dailyResult };
+  const backupResult = await backend.putJson(`backups/${date}.json`, JSON.stringify(snapshot));
+  if (!backupResult.ok) return { date, ok: false, backend: backend.kind, stage: 'backup', archive: backupResult };
+  const currentResult = await backend.putJson('current.json', JSON.stringify(snapshot));
+  if (!currentResult.ok) return { date, ok: false, backend: backend.kind, stage: 'current', archive: currentResult };
 
   const expired = addDays(date, -BACKUP_KEEP_DAYS);
-  await deleteCosObject(context.env, `stats/backups/${expired}.json`).catch(() => {});
+  try {
+    await backend.delete(`backups/${expired}.json`);
+  } catch {
+    // 备份轮转失败不影响当日归档结果
+  }
   await kv.put('meta_archive_date', date);
-  return { date, ok: true };
+  return { date, ok: true, backend: backend.kind };
 }
 
 function mergeDailyDocs(docs) {
@@ -652,11 +671,12 @@ async function updateMonthlyHll(kv, month, uvByShard) {
 }
 
 async function readHllGroup(kv, prefix) {
-  const raw = [];
+  const values = await Promise.all(
+    Array.from({ length: SHARD_COUNT }, (_, shard) => kv.get(`${prefix}_${shard}`))
+  );
+  const raw = values.map((value) => value || null);
   const registers = createHllRegisters();
-  for (let shard = 0; shard < SHARD_COUNT; shard += 1) {
-    const value = await kv.get(`${prefix}_${shard}`);
-    raw.push(value || null);
+  for (const value of raw) {
     if (value) mergeHll(registers, decodeHll(value));
   }
   return { raw, registers };
@@ -684,8 +704,10 @@ async function listPostCounters(kv) {
   return posts;
 }
 
-async function deleteOldShards(kv, today) {
-  const cutoff = addDays(today, -KV_RETENTION_DAYS).replace(/-/g, '');
+async function deleteOldShards(kv, today, lastArchived) {
+  const cutoffDate = addDays(today, -KV_RETENTION_DAYS);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(lastArchived || '') || lastArchived < cutoffDate) return;
+  const cutoff = cutoffDate.replace(/-/g, '');
   await Promise.all(
     Array.from({ length: SHARD_COUNT }, (_, shard) =>
       kv.delete(`d_${cutoff}_${shard}`).catch(() => {})
@@ -694,113 +716,17 @@ async function deleteOldShards(kv, today) {
 }
 
 // =============================================================================
-// COS：私有桶、按天覆盖与三份备份
+// 归档：Blob 存储、按天覆盖与三份备份
 // =============================================================================
 
-function readCosConfig(env) {
-  const bucket = env?.COS_BUCKET;
-  const region = env?.COS_REGION;
-  const secretId = env?.COS_SECRET_ID;
-  const secretKey = env?.COS_SECRET_KEY;
-  if (!bucket || !region || !secretId || !secretKey) return null;
-  return {
-    bucket,
-    region,
-    secretId,
-    secretKey,
-    urlFor: (key) => `https://${bucket}.cos.${region}.myqcloud.com${encodeCosPath(key)}`,
-  };
-}
-
-async function putCosJson(env, key, body) {
-  const config = readCosConfig(env);
-  if (!config) return { ok: false, status: 0, error: 'cos_not_configured' };
-  const authorization = await createCosAuthorization({ ...config, method: 'PUT', key });
-  const response = await fetch(config.urlFor(key), {
-    method: 'PUT',
-    headers: {
-      Authorization: authorization,
-      'Content-Type': 'application/json; charset=utf-8',
-    },
-    body,
-  });
-  return {
-    ok: response.ok,
-    status: response.status,
-    requestId: response.headers.get('x-cos-request-id') || '',
-  };
-}
-
-/** 读取 COS 中的 JSON 对象；不存在、未配置或解析失败时返回 null。 */
-async function getCosJson(env, key) {
-  const config = readCosConfig(env);
-  if (!config) return null;
-  const authorization = await createCosAuthorization({ ...config, method: 'GET', key });
-  const response = await fetch(config.urlFor(key), {
-    headers: { Authorization: authorization },
-  });
-  if (!response.ok) return null;
+/** 按需加载 Blob 归档后端；SDK 不可用或构建期凭证缺失时返回 null。 */
+async function createBlobArchive(env) {
   try {
-    return await response.json();
+    const module = await import('./_archive-blob.js');
+    return module.createBlobArchive(env);
   } catch {
     return null;
   }
-}
-
-async function deleteCosObject(env, key) {
-  const config = readCosConfig(env);
-  if (!config) return { ok: false, status: 0, error: 'cos_not_configured' };
-  const authorization = await createCosAuthorization({ ...config, method: 'DELETE', key });
-  const response = await fetch(config.urlFor(key), {
-    method: 'DELETE',
-    headers: { Authorization: authorization },
-  });
-  return {
-    ok: response.ok || response.status === 404,
-    status: response.status,
-    requestId: response.headers.get('x-cos-request-id') || '',
-  };
-}
-
-function encodeCosPath(key) {
-  return `/${key.split('/').map((segment) => encodeURIComponent(segment)).join('/')}`;
-}
-
-async function createCosAuthorization({ method, key, bucket, region, secretId, secretKey }) {
-  const now = Math.floor(Date.now() / 1000);
-  const keyTime = `${now};${now + 3600}`;
-  const signKey = await hmacSha1Hex(secretKey, keyTime);
-  const host = `${bucket}.cos.${region}.myqcloud.com`;
-  const path = encodeCosPath(key);
-  const httpString = `${method.toLowerCase()}\n${path}\n\nhost=${host}\n`;
-  const stringToSign = `sha1\n${keyTime}\n${await sha1Hex(httpString)}\n`;
-  const signature = await hmacSha1Hex(signKey, stringToSign);
-  return [
-    'q-sign-algorithm=sha1',
-    `q-ak=${secretId}`,
-    `q-sign-time=${keyTime}`,
-    `q-key-time=${keyTime}`,
-    'q-header-list=host',
-    'q-url-param-list=',
-    `q-signature=${signature}`,
-  ].join('&');
-}
-
-async function hmacSha1Hex(key, message) {
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(key),
-    { name: 'HMAC', hash: 'SHA-1' },
-    false,
-    ['sign']
-  );
-  const signature = await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(message));
-  return bytesToHex(new Uint8Array(signature));
-}
-
-async function sha1Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
-  return bytesToHex(new Uint8Array(digest));
 }
 
 function isRecord(value) {

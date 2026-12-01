@@ -34,6 +34,7 @@ export const onRequest = async (context) => {
   const report = await archivePending(context, {
     date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
   });
+  if (!report.ok) console.error('analytics: archive failed', report.error || 'unknown');
   return jsonResponse(report, { cache: 'no-store' });
 };
 
