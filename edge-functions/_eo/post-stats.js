@@ -23,7 +23,13 @@ export const onRequest = async (context) => {
   }
 
   const kv = getKv(context);
-  if (!kv) return jsonResponse({ pv: 0 }, { cache: CACHE_CONTROL });
+  if (!kv) {
+    console.error('analytics: STATS_KV binding is missing');
+    return jsonResponse({ message: 'Statistics are not available', reason: 'kv_missing' }, {
+      status: 503,
+      cache: 'no-store',
+    });
+  }
 
   const key = `post_${(await sha256Hex(slug)).slice(0, 16)}`;
   const value = await kv.get(key);

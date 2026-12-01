@@ -26,7 +26,13 @@ export const onRequest = async (context) => {
   if (context.request.method !== 'GET') return new Response(null, { status: 405 });
 
   const kv = getKv(context);
-  if (!kv) return jsonResponse({ uv: 0 }, { cache: CACHE_CONTROL });
+  if (!kv) {
+    console.error('analytics: STATS_KV binding is missing');
+    return jsonResponse({ message: 'Statistics are not available', reason: 'kv_missing' }, {
+      status: 503,
+      cache: 'no-store',
+    });
+  }
 
   const values = await Promise.all(
     Array.from({ length: SHARD_COUNT }, (_, shard) => kv.get(`hll_all_${shard}`))

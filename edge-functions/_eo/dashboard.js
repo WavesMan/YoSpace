@@ -24,7 +24,11 @@ export const onRequest = async (context) => {
 
   const report = await buildDashboard(context, 30);
   if (!report.ok) {
-    return jsonResponse({ message: 'Statistics are not available' }, { status: 503, cache: 'no-store' });
+    console.error('analytics: dashboard unavailable', report.error || 'unknown');
+    return jsonResponse(
+      { message: 'Statistics are not available', reason: report.error || 'unknown' },
+      { status: 503, cache: 'no-store' }
+    );
   }
   return jsonResponse(report, { cache: CACHE_CONTROL });
 };
