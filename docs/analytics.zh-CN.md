@@ -7,15 +7,14 @@
 - 全站页面统计 PV/UV。
 - 文章详情页展示累计阅读量，中英文同 slug 文章共享计数。
 - Footer 展示「本站有 xxx 人来访过」，使用 HLL 估算累计 UV，误差约 0.8%。
-- 每日归档到 EdgeOne Blob 存储：`current.json` 覆盖更新，`backups/` 保留最近 3 天。
+- 每日归档设计为 Blob；受 Edge Functions 运行时限制，当前版本归档暂时停用，仅保留 KV 中的近期趋势。
 - 不记录原始 IP、完整 User-Agent 或单个访客的访问轨迹。
 
 ## 目录
 
 ```
 edge-functions/_eo/
-  _shared.js       # HLL、KV 与 Blob 归档
-  _archive-blob.js # Blob 归档后端适配（按需加载）
+  _shared.js       # HLL 与 KV 聚合
   track.js         # POST /_eo/track
   site-stats.js    # GET /_eo/site-stats
   post-stats.js    # GET /_eo/post-stats?slug=
@@ -35,7 +34,7 @@ docs/analytics.zh-CN.md
       → KV 省份/城市聚合            # 仅 CN：regionCode、regionName、cityName
       → KV hll_all_0..7             # 累计 UV
       → KV post_<hash>              # 文章累计阅读量
-      → 首次访问后触发懒归档
+      → 首次访问后触发懒归档（当前停用）
           → Blob daily/YYYY-MM-DD.json
           → Blob backups/YYYY-MM-DD.json
           → Blob current.json
@@ -43,7 +42,7 @@ docs/analytics.zh-CN.md
 
 Footer      → GET /_eo/site-stats
 文章详情页  → GET /_eo/post-stats?slug=
-统计面板    → GET /_eo/dashboard（今日 KV + 最近 30 天 Blob）
+统计面板    → GET /_eo/dashboard（今日 KV + 最近 3 天 KV 回退）
 ```
 
 ## 统计面板
@@ -91,9 +90,6 @@ meta_archive_date
 |---|---|---|
 | `STATS_SALT_SECRET` | 建议 | 访客哈希盐；不配置时使用内置默认值 |
 | `STATS_ARCHIVE_TOKEN` | 归档必填 | 手动归档接口令牌 |
-| `STATS_BLOB_STORE` | 可选 | Blob 命名空间名称，默认 `stats`；首次写入自动创建 |
-
-归档使用 Makers Blob 的构建期凭证，不需要配置 `SecretId`、`SecretKey`、桶名或区域。
 
 前端开关：
 
@@ -102,30 +98,22 @@ meta_archive_date
 | `NEXT_PUBLIC_ANALYTICS_ENABLED` | `true` | 设为 `false` 关闭上报与展示 |
 | `NEXT_PUBLIC_ANALYTICS_DEV` | `false` | 本地开发是否上报，需要同时运行 `edgeone makers dev` |
 
-### Blob
+### 归档（当前停用）
 
-归档数据写入 Makers Blob 存储：
+Edge Functions 是 V8 运行时且不支持 npm，`@edgeone/pages-blob` 只能用于 Cloud Functions。因此当前版本的边缘函数不加载 Blob SDK，手动归档返回：
 
-- 命名空间默认 `stats`，可通过 `STATS_BLOB_STORE` 修改；首次调用 `getStore` 时自动为当前项目创建。
-- 控制台只读浏览，写操作全部通过 `@edgeone/pages-blob` 完成。
-- 键布局：
-
-```
-daily/YYYY-MM-DD.json
-backups/YYYY-MM-DD.json
-current.json
+```json
+{ "ok": false, "error": "blob_unavailable" }
 ```
 
-归档顺序固定为：`daily` → `backups` → `current`。任一写入失败都不会更新 `meta_archive_date`，也不删除 KV 数据。
+采集、Footer 与面板不依赖归档，仍可正常使用；历史趋势只能看到 KV 中最近的日分片。归档的键布局与保留策略保留在代码中，等待 Cloud Function 桥接或回退其他归档后端。
 
 ## 归档与保留
 
-- 首次访问触发懒归档，不依赖定时任务；`schedules` 的配置说明指向云函数，无法直接读取 KV，因此避开这条路径。
-- 默认归档最近尚未归档的自然日，最多回补 3 天。
-- 每次成功归档后删除 `backups/<date-3>.json`，保留最近 3 天备份。
-- 归档结果中的 `backend` 字段固定为 `blob`。
-- KV 日分片保留 3 天，之后由归档流程清理。
-- 手动补归档（推荐把令牌放在请求头，避免出现在访问日志里）：
+- 归档设计为首次访问触发懒归档；当前边缘函数未启用归档后端，`/_eo/archive` 返回 `blob_unavailable`。
+- 启用后默认归档最近尚未归档的自然日，最多回补 3 天，并删除 `backups/<date-3>.json`，保留最近 3 天备份。
+- KV 日分片目前不会自动清理；没有归档流程时它们会持续累积（每天 8 个小键），启用归档后再由归档流程清理。
+- 手动触发（当前用于确认归档不可用）：
 
 ```bash
 curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archive?date=2026-12-01"
@@ -133,18 +121,21 @@ curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archi
 
 也支持查询参数形式 `?token=<STATS_ARCHIVE_TOKEN>`，仅用于临时排障。
 
-## 归档存储
+## 平台限制与后续方案
 
-归档层只使用 Blob：
+EdgeOne Makers 的存储按运行时分工：
 
-- SDK 使用构建注入的临时凭证，不需要长期密钥。
-- 首次 `getStore(name)` 自动按项目创建命名空间。
-- 读取默认经 CDN 缓存（最终一致）；刚归档的数据可能短暂读到旧值，面板对最近 3 天有 KV 兜底。
-- 键为 `daily/`、`backups/`、`current.json`，与 COS 时期的 `stats/` 前缀不同。
+| 存储 | 运行时 | SDK |
+|---|---|---|
+| KV | Edge Functions only | 全局变量，无 npm |
+| Blob | Cloud Functions | `@edgeone/pages-blob`（npm） |
 
-迁移注意：本版本起不再读取 COS。如果之前用 COS 归档过历史，需要先把 `stats/daily/*.json` 回填到 Blob 的 `daily/` 下，否则趋势只能从切换到 Blob 之后的日期开始。
+因此“只使用 Blob”无法在 `edge-functions/` 中实现。两条可行路径：
 
-不把 Blob 用作当日计数：每次页面访问都需要读改写，对象存储的延迟、默认最终一致和未知配额都不如 KV 合适。
+1. **Cloud Function 桥接（Blob-only）**：新增 `functions/stats-archive`，边缘函数把日快照 POST 过去，由 Node 运行时写入 Blob；面板历史通过同一个 Cloud Function 读取。需要额外端点、令牌和一次网络往返。
+2. **回退 COS**：在边缘函数内用 Web Crypto 完成 v5 签名，已验证可在 Edge Functions 运行。
+
+当前版本选择暂时停用归档，优先保证采集、Footer 与面板可用。
 
 ## 隐私
 
@@ -159,8 +150,8 @@ curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archi
 1. 部署后在浏览器打开首页，Network 中应看到 `POST /_eo/track` 返回 204，并下发 `vid` Cookie。
 2. 刷新页面，Footer 应出现「本站有 xxx 人来访过」。
 3. 打开文章详情页，日期行应出现「阅读 N」。
-4. 手动调用归档接口，返回 `{ ok: true, backend: "blob", archived: [...] }`；Blob 中应出现 `daily/`、`backups/`、`current.json`。
-5. 重复调用归档接口，HLL 与每日数据不应重复放大。
+4. 手动调用归档接口，当前应返回 `{ "ok": false, "error": "blob_unavailable" }`；归档启用后才应出现 `daily/`、`backups/`、`current.json`。
+5. 归档启用后重复调用，HLL 与每日数据不应重复放大。
 
 ## 故障排查
 
@@ -181,9 +172,9 @@ curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archi
 
 绑定正确后重新部署，`/_eo/dashboard` 应返回 200。绑定缺失时 `/_eo/site-stats` 与 `/_eo/post-stats` 同样返回 503，Footer 的访客数与文章阅读量会自动隐藏，而不是显示 0。
 
-### 面板只有今天的数据
+### 面板只有最近几天
 
-历史趋势优先读取 Blob 中的 `daily/*.json`；某天尚未成功归档或 Blob 不可用时，会退回归档保留期（3 天）内的 KV 分片，因此面板至少在最近 3 天不依赖 Blob。更早的数据需要归档成功后才能显示。
+归档当前停用，面板只能读取 KV 中最近 3 天的回退数据。KV 日分片不会自动清理，更早的数据仍在 KV 里，但在归档启用前不会出现在趋势中。
 
 ### 上报成功但计数不变
 
@@ -191,7 +182,11 @@ curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archi
 
 ### 关于 Blob 存储
 
-Blob 归档通过 `@edgeone/pages-blob` 的 `getStore` 实现，键为 `daily/`、`backups/`、`current.json`。SDK 加载失败或构建期凭证缺失时，归档接口返回 `{ "ok": false, "error": "blob_unavailable" }`，采集与面板继续使用 KV，不会丢数据。部署后用手动归档接口返回的 `backend` 字段确认实际状态。Blob 只承担归档，不承担当日计数。
+Blob 是 **Cloud Functions** 的能力，SDK `@edgeone/pages-blob` 依赖 Node 运行时；Edge Functions 是 V8 运行时且不支持 npm，不能直接加载。此前把 SDK 引入边缘函数会导致包含归档代码的 `/_eo/dashboard` 与 `/_eo/track` 返回 545，而只用到 KV 的 `/_eo/site-stats` 不受影响。当前版本已从边缘函数移除 Blob SDK，归档暂时停用。
+
+### `/_eo/dashboard` 或 `/_eo/track` 返回 545
+
+545 是 EdgeOne 对边缘函数执行失败返回的非标准状态。常见原因是函数包里加载了当前运行时不可用的依赖（例如 Node-only 的 npm 包）。检查最近的部署是否引入了 Blob SDK 或其他 Node 依赖；移除后重新部署。`/_eo/site-stats` 仍正常而这两个接口 545，通常说明问题只出在归档相关代码被打进了这两个函数的包。
 
 ## 本地验证
 
@@ -229,7 +224,7 @@ pnpm lint
 pnpm build
 ```
 
-- 两个 smoke 脚本通过 data URL 导入边缘函数真实源码，分别验证 HLL/日期/路径与归档/Blob 写入流程。
+- 两个 smoke 脚本通过 data URL 导入边缘函数真实源码，分别验证 HLL/日期/路径与归档后端注入流程。
 - `pnpm build` 验证前端类型与生产构建；边缘函数本身由 EdgeOne 在部署时打包。
 
 ## 已知限制
@@ -237,7 +232,6 @@ pnpm build
 - KV 读改写不是原子操作，多边缘节点并发时可能少量少计。
 - EdgeOne 的边缘函数日志仍在规划中，归档失败主要通过接口返回的诊断字段排查。
 - 未在本地验证 Next.js 路由与 `/_eo/*` 的实际优先级；部署后需确认请求确实进入边缘函数。
-- Blob SDK 尚未在真实边缘函数中验证；首次部署后需通过归档接口的 `backend` 字段确认，失败时返回 `blob_unavailable` 并保留 KV 数据。
-- Blob 默认读走 CDN 缓存，刚归档的数据可能短暂读到旧值；面板对最近 3 天有 KV 兜底。
-- Blob 的配额与计费未在文档中给出，超出配额时归档会失败并保留 KV 数据等待重试。
-- Blob 归档依赖边缘函数访问平台存储；若被网络策略阻断，数据会保留在 KV 中并在下次访问重试。
+- Edge Functions 是 V8 运行时且不支持 npm，Blob SDK 只能用于 Cloud Functions；当前边缘函数归档停用。
+- 归档停用期间 KV 日分片不会自动清理，会持续累积（每天 8 个小键）。
+- 归档启用需要 Cloud Function 桥接 Blob，或回退到可在边缘函数运行的其他归档后端。

@@ -7,7 +7,8 @@
  *
  * 依赖方向：
  *   - KV：通过 STATS_KV 绑定读取与写入；绑定缺失时调用方应降级为空统计。
- *   - 归档：使用 Blob（@edgeone/pages-blob），凭证由构建注入，不写入日志。
+ *   - 归档：Edge Functions 为 V8 运行时且不支持 npm，Blob SDK 只能用于 Cloud Functions；
+ *     当前边缘函数不加载归档后端，archivePending 返回 blob_unavailable。
  */
 
 export const SHARD_COUNT = 8;
@@ -383,7 +384,7 @@ export async function archivePending(context, options = {}) {
   const kv = getKv(context);
   if (!kv) return { ok: false, error: 'kv_missing' };
 
-  const backend = options.backend || (await createBlobArchive(context?.env));
+  const backend = options.backend || null;
   if (!backend) return { ok: false, error: 'blob_unavailable' };
 
   const today = formatDate(new Date());
@@ -427,7 +428,7 @@ export async function buildDashboard(context, days = 14, options = {}) {
   const hllAll = await readHllGroup(kv, 'hll_all');
   const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
   const postCounters = await listPostCounters(kv);
-  const archive = options.backend || (await createBlobArchive(context?.env));
+  const archive = options.backend || null;
 
   const posts = {};
   for (const [key, value] of Object.entries(postCounters)) {
@@ -716,18 +717,8 @@ async function deleteOldShards(kv, today, lastArchived) {
 }
 
 // =============================================================================
-// 归档：Blob 存储、按天覆盖与三份备份
+// 通用结构判断
 // =============================================================================
-
-/** 按需加载 Blob 归档后端；SDK 不可用或构建期凭证缺失时返回 null。 */
-async function createBlobArchive(env) {
-  try {
-    const module = await import('./_archive-blob.js');
-    return module.createBlobArchive(env);
-  } catch {
-    return null;
-  }
-}
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
