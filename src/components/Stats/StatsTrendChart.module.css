@@ -1,0 +1,200 @@
+/* 访问趋势双曲线图：系列色经 dataviz 调色板校验，其余使用站点文本与表面令牌 */
+
+.root {
+    --chart-pv: #e34948;
+    --chart-uv: #2a78d6;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    width: 100%;
+}
+
+[data-theme='dark'] .root {
+    --chart-pv: #e66767;
+    --chart-uv: #3987e5;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.legendItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.legendLinePv,
+.legendLineUv {
+    display: inline-block;
+    width: 16px;
+    height: 2px;
+    border-radius: 999px;
+}
+
+.legendLinePv {
+    background: var(--chart-pv);
+}
+
+.legendLineUv {
+    background: var(--chart-uv);
+}
+
+.legendValue {
+    color: var(--color-text-primary);
+    font-weight: var(--font-weight-bold);
+    font-variant-numeric: tabular-nums;
+}
+
+.chartBox {
+    position: relative;
+    width: 100%;
+    min-height: 160px;
+    outline: none;
+}
+
+.chartBox:focus-visible {
+    outline: 2px solid var(--color-theme-main);
+    outline-offset: 4px;
+    border-radius: 8px;
+}
+
+.svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.gridLine {
+    stroke: var(--color-text-secondary);
+    stroke-opacity: 0.14;
+    stroke-width: 1;
+    shape-rendering: crispEdges;
+}
+
+.axisLine {
+    stroke: var(--color-text-secondary);
+    stroke-opacity: 0.28;
+    stroke-width: 1;
+    shape-rendering: crispEdges;
+}
+
+.axisText {
+    fill: var(--color-text-secondary);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pvLine {
+    fill: none;
+    stroke: var(--chart-pv);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.uvLine {
+    fill: none;
+    stroke: var(--chart-uv);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.crosshair {
+    stroke: var(--color-text-secondary);
+    stroke-opacity: 0.35;
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+}
+
+.pvDot {
+    fill: var(--chart-pv);
+    stroke: var(--color-bg-card);
+    stroke-width: 2;
+}
+
+.uvDot {
+    fill: var(--chart-uv);
+    stroke: var(--color-bg-card);
+    stroke-width: 2;
+}
+
+.tooltip {
+    position: absolute;
+    top: 8px;
+    z-index: 2;
+    min-width: 126px;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--color-border, rgba(127, 127, 127, 0.25));
+    border-radius: 8px;
+    background: var(--color-bg);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.tooltipDate {
+    margin-bottom: 0.3rem;
+    font-size: 0.7rem;
+    color: var(--color-text-secondary);
+}
+
+.tooltipRow {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.75rem;
+    color: var(--color-text-secondary);
+}
+
+.tooltipRow strong {
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.tooltipKeyPv,
+.tooltipKeyUv {
+    flex: 0 0 auto;
+    width: 12px;
+    height: 2px;
+    border-radius: 999px;
+}
+
+.tooltipKeyPv {
+    background: var(--chart-pv);
+}
+
+.tooltipKeyUv {
+    background: var(--chart-uv);
+}
+
+.empty {
+    margin: 0;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (max-width: 480px) {
+    .axisText {
+        font-size: 9px;
+    }
+}

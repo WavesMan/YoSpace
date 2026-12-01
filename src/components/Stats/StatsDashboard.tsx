@@ -19,6 +19,7 @@ import { sha256Hex } from '@/utils/analytics/hash';
 import StatsDetailDialog from './StatsDetailDialog';
 import StatsProvinceDialog from './StatsProvinceDialog';
 import StatsRankRows from './StatsRankRows';
+import StatsTrendChart from './StatsTrendChart';
 import StatsTrendDialog from './StatsTrendDialog';
 import { provinceLabel } from './provinces';
 import type { DailyPoint, ProvinceEntry, StatEntry } from './types';
@@ -274,7 +275,11 @@ export default function StatsDashboard({ posts }: StatsDashboardProps) {
           const matched = await Promise.all(
             posts.map(async (post) => {
               const hash = (await sha256Hex(post.slug)).slice(0, 16);
-              return { name: post.title, count: Number(next.posts?.[hash]) || 0 };
+              return {
+                name: post.title,
+                count: Number(next.posts?.[hash]) || 0,
+                href: `/blog/${encodeURIComponent(post.slug)}`,
+              };
             })
           );
           rows = matched
@@ -338,9 +343,11 @@ export default function StatsDashboard({ posts }: StatsDashboardProps) {
   }
 
   const visibleHistory = data.history.slice(-14);
-  const maxTrend = Math.max(1, ...visibleHistory.map((point) => Math.max(point.pv, point.uv)));
-  const barHeight = (value: number) => `${value <= 0 ? 0 : Math.max(3, (value / maxTrend) * 100)}%`;
   const foreignCountries = (data.countries || []).filter((entry) => entry.name !== 'CN');
+  const topPageEntries = (data.topPages || []).map((entry) => ({
+    ...entry,
+    href: entry.name.startsWith('/') ? entry.name : undefined,
+  }));
 
   return (
     <div className={style.page} aria-busy={isRefreshing}>
@@ -376,30 +383,18 @@ export default function StatsDashboard({ posts }: StatsDashboardProps) {
       <section className={`${style.card} ${style.trendCard}`}>
         <div className={style.cardHeader}>
           <h2 className={style.cardTitle}>{t('Stats.TrendTitle')}</h2>
-          <div className={style.legend}>
-            <span className={style.legendItem}><i className={style.dotPv} />{t('Stats.PV')}</span>
-            <span className={style.legendItem}><i className={style.dotUv} />{t('Stats.UV')}</span>
-          </div>
         </div>
-        {visibleHistory.length === 0 ? (
-          <p className={style.empty}>{t('Stats.Empty')}</p>
-        ) : (
-          <div className={style.trend} role="img" aria-label={t('Stats.TrendTitle')}>
-            {visibleHistory.map((point) => (
-              <div
-                key={point.date}
-                className={style.trendColumn}
-                title={`${point.date} · PV ${formatNumber(point.pv)} · UV ${formatNumber(point.uv)}`}
-              >
-                <div className={style.trendBars}>
-                  <span className={style.barPv} style={{ height: barHeight(point.pv) }} />
-                  <span className={style.barUv} style={{ height: barHeight(point.uv) }} />
-                </div>
-                <span className={style.trendLabel}>{formatDay(point.date)}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        <StatsTrendChart
+          history={visibleHistory}
+          title={t('Stats.TrendTitle')}
+          pvLabel={t('Stats.PV')}
+          uvLabel={t('Stats.UV')}
+          emptyLabel={t('Stats.Empty')}
+          dateLabel={t('Stats.Date')}
+          formatDay={formatDay}
+          formatNumber={formatNumber}
+          height={220}
+        />
         {data.history.length > 14 ? (
           <button type="button" className={style.viewAll} onClick={() => setTrendOpen(true)}>
             {t('Stats.TrendAll').replace('{count}', formatNumber(data.history.length))}
@@ -423,7 +418,7 @@ export default function StatsDashboard({ posts }: StatsDashboardProps) {
       <div className={style.grid}>
         <RankList
           title={t('Stats.TopPages')}
-          entries={data.topPages}
+          entries={topPageEntries}
           emptyLabel={t('Stats.Empty')}
           formatName={(name) => name}
           formatCount={formatNumber}

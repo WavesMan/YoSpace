@@ -4,10 +4,11 @@
  * 文件类型：前端类型模块
  */
 
-/** 排行条目：名称与聚合数量。 */
+/** 排行条目：名称、聚合数量与可选跳转地址。 */
 export interface StatEntry {
   name: string;
   count: number;
+  href?: string;
 }
 
 /** 每日趋势点。 */

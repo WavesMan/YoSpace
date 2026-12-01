@@ -7,10 +7,12 @@
  * 用法：
  *   <StatsTrendDialog open={open} history={history} ... />
  *
- * 说明：趋势卡片只展示最近 14 天，完整 30 天在这里以表格滚动展示。
+ * 说明：趋势卡片只展示最近 14 天，完整 30 天在弹窗内以双曲线图展示，
+ * 悬浮或键盘左右移动可读取同一天的 PV 与 UV。
  */
 
 import StatsDialog from './StatsDialog';
+import StatsTrendChart from './StatsTrendChart';
 import type { DailyPoint } from './types';
 import style from './StatsTrendDialog.module.css';
 
@@ -45,28 +47,17 @@ export default function StatsTrendDialog({
   return (
     <StatsDialog open={open} title={title} closeLabel={closeLabel} onClose={onClose}>
       <div className={style.body}>
-        {history.length === 0 ? (
-          <p className={style.empty}>{emptyLabel}</p>
-        ) : (
-          <table className={style.table}>
-            <thead>
-              <tr>
-                <th scope="col" className={style.th}>{dateLabel}</th>
-                <th scope="col" className={`${style.th} ${style.number}`}>{pvLabel}</th>
-                <th scope="col" className={`${style.th} ${style.number}`}>{uvLabel}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((point) => (
-                <tr key={point.date}>
-                  <td className={style.td}>{formatDay(point.date)}</td>
-                  <td className={`${style.td} ${style.number}`}>{formatNumber(point.pv)}</td>
-                  <td className={`${style.td} ${style.number}`}>{formatNumber(point.uv)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <StatsTrendChart
+          history={history}
+          title={title}
+          pvLabel={pvLabel}
+          uvLabel={uvLabel}
+          emptyLabel={emptyLabel}
+          dateLabel={dateLabel}
+          formatDay={formatDay}
+          formatNumber={formatNumber}
+          height={280}
+        />
       </div>
     </StatsDialog>
   );

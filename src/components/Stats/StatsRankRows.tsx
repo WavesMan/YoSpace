@@ -11,6 +11,8 @@
  *     formatName={formatName}
  *     formatCount={formatCount}
  *   />
+ *
+ * 说明：条目带有 href 时渲染为新标签页链接，并在名称后显示 ↗ 提示。
  */
 
 import type { StatEntry } from './types';
@@ -39,7 +41,22 @@ export default function StatsRankRows({
           <li key={`${entry.name}-${index}`} className={style.item}>
             <span className={style.bar} style={{ width: `${width}%` }} aria-hidden="true" />
             <span className={style.index}>{index + 1}</span>
-            <span className={style.name} title={name}>{name}</span>
+            {entry.href ? (
+              <a
+                className={`${style.name} ${style.link}`}
+                href={entry.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={name}
+              >
+                <span className={style.nameText}>{name}</span>
+                <span className={style.newTabIcon} aria-hidden="true">↗</span>
+              </a>
+            ) : (
+              <span className={style.name} title={name}>
+                <span className={style.nameText}>{name}</span>
+              </span>
+            )}
             <span className={style.count}>{formatCount(entry.count)}</span>
           </li>
         );
