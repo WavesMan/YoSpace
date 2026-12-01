@@ -1,10 +1,10 @@
 /**
- * 本文件验证统计面板聚合接口：今日 KV、COS 历史、省份/城市与文章排行。
+ * 本文件验证统计面板聚合接口：今日 KV、Blob 历史、省份/城市与文章排行。
  *
  * 文件类型：Node 冒烟测试脚本
  * 用法：node scripts/analytics-dashboard-smoke.mjs
  *
- * 说明：使用内存 KV 与 mock fetch，不访问真实 KV、COS 或网络。
+ * 说明：使用内存 KV 与注入的假 Blob 后端，不访问真实 KV、Blob 或网络。
  */
 
 import assert from 'node:assert/strict';
@@ -71,23 +71,22 @@ addHllHash(registers, (await sha256Bytes('visitor-a')).subarray(0, 8));
 await kv.put('hll_all_0', encodeHll(registers));
 globalThis.STATS_KV = kv;
 
-globalThis.fetch = async () => ({
-  ok: true,
-  status: 200,
-  headers: { get: () => '' },
-  json: async () => ({ pv: 10, uv: 5 }),
-});
+const context = { env: {} };
 
-const context = {
-  env: {
-    COS_BUCKET: 'examplebucket-1250000000',
-    COS_REGION: 'ap-guangzhou',
-    COS_SECRET_ID: 'test-secret-id',
-    COS_SECRET_KEY: 'test-secret-key',
+const fakeBlob = {
+  kind: 'blob',
+  async getJson(key) {
+    return /^daily\/\d{4}-\d{2}-\d{2}\.json$/.test(key) ? { pv: 10, uv: 5 } : null;
+  },
+  async putJson() {
+    return { ok: true, status: 200 };
+  },
+  async delete() {
+    return { ok: true, status: 200 };
   },
 };
 
-const report = await buildDashboard(context, 30);
+const report = await buildDashboard(context, 30, { backend: fakeBlob });
 assert.equal(report.ok, true);
 assert.equal(report.history.length, 30);
 assert.equal(report.today.pv, 5);

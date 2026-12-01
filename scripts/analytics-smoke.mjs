@@ -6,7 +6,7 @@
  *
  * 说明：
  *   - 边缘函数使用 ESM 的 .js 文件，Node 默认按 CJS 解析，因此通过 data URL 导入真实源码。
- *   - 只验证纯函数，不访问 KV、COS 或网络。
+ *   - 只验证纯函数，不访问 KV、Blob 或网络。
  */
 
 import assert from 'node:assert/strict';
