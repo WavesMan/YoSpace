@@ -423,6 +423,8 @@ async function archiveDate(context, kv, date) {
 
   const merged = mergeDailyDocs(docs);
   const month = date.slice(0, 7).replace('-', '');
+  // 先写入月 HLL，再做快照；HLL 合并幂等，COS 失败后重跑不会放大
+  await updateMonthlyHll(kv, month, merged.uvByShard);
   const hllAll = await readHllGroup(kv, 'hll_all');
   const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
   const posts = await listPostCounters(kv);
@@ -462,8 +464,6 @@ async function archiveDate(context, kv, date) {
   const currentResult = await putCosJson(context.env, 'stats/current.json', JSON.stringify(snapshot));
   if (!currentResult.ok) return { date, ok: false, stage: 'current', cos: currentResult };
 
-  // HLL 合并是幂等的，重复归档同一天不会放大 UV
-  await updateMonthlyHll(kv, month, merged.uvByShard);
   const expired = addDays(date, -BACKUP_KEEP_DAYS);
   await deleteCosObject(context.env, `stats/backups/${expired}.json`).catch(() => {});
   await kv.put('meta_archive_date', date);
