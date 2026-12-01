@@ -7,8 +7,7 @@
  *
  * 依赖方向：
  *   - KV：通过 STATS_KV 绑定读取与写入；绑定缺失时调用方应降级为空统计。
- *   - 归档：Edge Functions 为 V8 运行时且不支持 npm，Blob SDK 只能用于 Cloud Functions；
- *     当前边缘函数不加载归档后端，archivePending 返回 blob_unavailable。
+ *   - 归档：Edge Functions 不能加载 Blob SDK，通过 Cloud Function /stats-archive 桥接 Blob。
  */
 
 export const SHARD_COUNT = 8;
@@ -19,7 +18,6 @@ export const DEVICE_BUCKET_LIMIT = 3;
 export const PROVINCE_BUCKET_LIMIT = 40;
 export const CITY_BUCKET_LIMIT = 200;
 export const KV_RETENTION_DAYS = 3;
-export const BACKUP_KEEP_DAYS = 3;
 export const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 export const DEFAULT_SALT = 'yo-space-analytics-v1';
 
@@ -384,8 +382,8 @@ export async function archivePending(context, options = {}) {
   const kv = getKv(context);
   if (!kv) return { ok: false, error: 'kv_missing' };
 
-  const backend = options.backend || null;
-  if (!backend) return { ok: false, error: 'blob_unavailable' };
+  const backend = options.backend || createHttpArchive(context);
+  if (!backend) return { ok: false, error: 'archive_token_missing' };
 
   const today = formatDate(new Date());
   if (options.date) {
@@ -428,7 +426,7 @@ export async function buildDashboard(context, days = 14, options = {}) {
   const hllAll = await readHllGroup(kv, 'hll_all');
   const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
   const postCounters = await listPostCounters(kv);
-  const archive = options.backend || null;
+  const archive = options.backend || createHttpArchive(context);
 
   const posts = {};
   for (const [key, value] of Object.entries(postCounters)) {
@@ -463,13 +461,14 @@ export async function buildDashboard(context, days = 14, options = {}) {
     { length: dayCount },
     (_, index) => addDays(today, -(dayCount - 1 - index))
   );
+  const archived = archive ? await archive.getDailyMap(dates) : null;
   const history = (
     await Promise.all(
       dates.map(async (date) => {
         if (date === today) return { date, pv: todayRaw.pv, uv: todayRaw.uv };
-        const cached = archive ? await archive.getJson(`daily/${date}.json`) : null;
+        const cached = archived?.[date];
         if (cached) return { date, pv: Number(cached.pv) || 0, uv: Number(cached.uv) || 0 };
-        // 归档尚未完成或归档后端不可用时，退回归档保留期内的 KV 数据
+        // 归档尚未完成或桥接不可用时，退回归档保留期内的 KV 数据
         if (date >= addDays(today, -KV_RETENTION_DAYS)) {
           const recent = await readDailyFromKv(kv, date);
           if (recent.pv > 0) return { date, pv: recent.pv, uv: recent.uv };
@@ -603,18 +602,16 @@ async function archiveDate(kv, date, backend) {
     },
   };
 
-  const dailyResult = await backend.putJson(`daily/${date}.json`, JSON.stringify(daily));
-  if (!dailyResult.ok) return { date, ok: false, backend: backend.kind, stage: 'daily', archive: dailyResult };
-  const backupResult = await backend.putJson(`backups/${date}.json`, JSON.stringify(snapshot));
-  if (!backupResult.ok) return { date, ok: false, backend: backend.kind, stage: 'backup', archive: backupResult };
-  const currentResult = await backend.putJson('current.json', JSON.stringify(snapshot));
-  if (!currentResult.ok) return { date, ok: false, backend: backend.kind, stage: 'current', archive: currentResult };
-
-  const expired = addDays(date, -BACKUP_KEEP_DAYS);
-  try {
-    await backend.delete(`backups/${expired}.json`);
-  } catch {
-    // 备份轮转失败不影响当日归档结果
+  const result = await backend.putDaily(date, daily, snapshot);
+  if (!result.ok) {
+    return {
+      date,
+      ok: false,
+      backend: backend.kind,
+      stage: result.stage,
+      error: result.error,
+      detail: result.detail,
+    };
   }
   await kv.put('meta_archive_date', date);
   return { date, ok: true, backend: backend.kind };
@@ -714,6 +711,63 @@ async function deleteOldShards(kv, today, lastArchived) {
       kv.delete(`d_${cutoff}_${shard}`).catch(() => {})
     )
   );
+}
+
+// =============================================================================
+// 归档：通过 Cloud Function 桥接 Blob
+// =============================================================================
+
+/**
+ * 创建归档 HTTP 客户端。
+ *
+ * Edge Functions 不能加载 Blob SDK，因此把日快照 POST 给 Cloud Function；
+ * 历史数据也由 Cloud Function 一次返回。未配置令牌时返回 null。
+ */
+function createHttpArchive(context) {
+  const token = context?.env?.STATS_ARCHIVE_TOKEN;
+  if (!token) return null;
+  const base = new URL(
+    context?.env?.STATS_ARCHIVE_URL || '/stats-archive',
+    context?.request?.url || 'https://localhost/'
+  );
+
+  return {
+    kind: 'blob-bridge',
+    async putDaily(date, daily, snapshot) {
+      try {
+        const response = await fetch(base, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'x-stats-token': token,
+          },
+          body: JSON.stringify({ date, daily, snapshot }),
+        });
+        const result = await response.json().catch(() => null);
+        if (result && typeof result.ok === 'boolean') return result;
+        return { ok: false, error: `archive_bridge_http_${response.status}` };
+      } catch (error) {
+        return { ok: false, error: 'archive_bridge_request_failed', detail: error?.message || 'unknown' };
+      }
+    },
+    async getDailyMap(dates) {
+      if (!Array.isArray(dates) || dates.length === 0) return null;
+      const url = new URL(base);
+      url.searchParams.set('from', dates[0]);
+      url.searchParams.set('to', dates[dates.length - 1]);
+      try {
+        const response = await fetch(url, {
+          headers: { 'x-stats-token': token },
+          cache: 'no-store',
+        });
+        if (!response.ok) return null;
+        const result = await response.json().catch(() => null);
+        return result?.ok && result.days ? result.days : null;
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 // =============================================================================
