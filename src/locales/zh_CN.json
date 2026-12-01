@@ -20,6 +20,7 @@
     },
     "Blog": {
         "PublishedOn": "发布于",
+        "Views": "阅读 {count}",
         "Pinned": "置顶文章",
         "Series": "系列文章",
         "Recommend": "推荐阅读",
@@ -61,6 +62,9 @@
             "Next": "下一页",
             "End": "末页"
         }
+    },
+    "Footer": {
+        "Visitors": "本站有 {count} 人来访过"
     },
     "Admin": {
         "Common": {

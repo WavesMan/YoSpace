@@ -93,6 +93,11 @@
     opacity: 0.8;
 }
 
+.post_views {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 .post_meta_row {
     display: flex;
     flex-wrap: wrap;

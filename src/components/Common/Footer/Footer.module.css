@@ -51,6 +51,12 @@
     font-size: 0.875rem;
 }
 
+.visitor_count {
+    color: var(--color-text-primary);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+}
+
 .separator {
     color: var(--color-text-primary);
     margin: 0 0.25rem;
@@ -97,6 +103,10 @@
     }
 
     .copyright {
+        font-size: 0.75rem;
+    }
+
+    .visitor_count {
         font-size: 0.75rem;
     }
 

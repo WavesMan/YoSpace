@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import "./globals.css";
 import Header from "@/components/Common/Header/Header";
 import ClientShell from "@/components/Common/ClientShell";
+import AnalyticsTracker from "@/components/Common/AnalyticsTracker";
 import { I18nProvider } from "@/context/I18nContext";
 import PageReadiness from "@/components/Common/PageReadiness";
 import { resolveRequestLocale } from '@/utils/requestLocale';
@@ -129,6 +130,7 @@ export default async function RootLayout({
           </main>
           </PageReadiness>
           <ClientShell />
+          <AnalyticsTracker />
         </I18nProvider>
       </body>
     </html>

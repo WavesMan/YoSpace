@@ -13,6 +13,7 @@ import { extractTocFromMarkdown } from './Post/markdownUtils';
 import { usePageReadyTask, usePageVisible } from '@/components/Common/PageReadiness';
 import { seoConfig, toSeoDate } from '@/utils/seo';
 import { useTocViewport } from './Post/useTocViewport';
+import { interpolateCount } from '@/utils/analytics/pageView';
 
 interface BlogPostProps {
     initialContent?: PostContentResponse;
@@ -41,12 +42,27 @@ const BlogPost: React.FC<BlogPostProps> = ({ initialContent, initialLocale, init
     );
     const [articleContent, setArticleContent] = useState<PostContentResponse | null>(initialContent || null);
     const [errorMsg, setErrorMsg] = useState<string>("");
+    const [postViewCount, setPostViewCount] = useState<number | null>(null);
     const [seriesPosts, setSeriesPosts] = useState<PostItem[]>(() => initialRelatedPosts?.filter(item => item.series && item.series.id === initialContent?.series?.id) || []);
     const [recommendPosts, setRecommendPosts] = useState<PostItem[]>(() => initialRelatedPosts?.filter(item => item.isRecommended && item.slug !== slug).slice(0, 4) || []);
     const tocItems = useMemo(() => extractTocFromMarkdown(articleContent?.content || ''), [articleContent?.content]);
     const [isTocOpen, setIsTocOpen] = useState(false);
     const queryLocale = locale === 'zh-CN' ? 'zh-CN' : 'en';
     usePageReadyTask(status === 'Loading');
+
+    // NOTE: 阅读量是聚合计数，接口失败或未启用统计时保持隐藏，不阻塞正文渲染
+    useEffect(() => {
+        if (!slug || process.env.NEXT_PUBLIC_ANALYTICS_ENABLED === 'false') return;
+        const controller = new AbortController();
+        fetch(`/_eo/post-stats?slug=${encodeURIComponent(slug)}`, { signal: controller.signal })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((data) => {
+                const count = Number(data?.pv);
+                if (Number.isFinite(count) && count >= 0) setPostViewCount(count);
+            })
+            .catch(() => {});
+        return () => controller.abort();
+    }, [slug]);
     const [isCompactToc, setIsCompactToc] = useState(false);
     const postMainRef = useRef<HTMLDivElement | null>(null);
     const tocRef = useRef<HTMLElement | null>(null);
@@ -405,6 +421,12 @@ const BlogPost: React.FC<BlogPostProps> = ({ initialContent, initialLocale, init
                             {t('Blog.PublishedOn')} <time dateTime={toSeoDate(articleContent.publishedTime)}>{formatDate(articleContent.publishedTime)}</time>
                             {articleContent.updatedTime && toSeoDate(articleContent.updatedTime) !== toSeoDate(articleContent.publishedTime) && (
                                 <> · 更新于 <time dateTime={toSeoDate(articleContent.updatedTime)}>{formatDate(articleContent.updatedTime)}</time></>
+                            )}
+                            {postViewCount !== null && (
+                                <span className={style.post_views}>
+                                    {' · '}
+                                    {interpolateCount(t('Blog.Views'), postViewCount, locale)}
+                                </span>
                             )}
                         </div>
                     )

@@ -20,6 +20,7 @@
     },
     "Blog": {
         "PublishedOn": "Published on",
+        "Views": "{count} views",
         "Pinned": "Pinned posts",
         "Series": "Series",
         "Recommend": "Recommended",
@@ -61,6 +62,9 @@
             "Next": "Next",
             "End": "End"
         }
+    },
+    "Footer": {
+        "Visitors": "Visited by {count} people"
     },
     "Archive": {
         "Title": "Archive"

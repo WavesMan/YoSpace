@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import style from "./Footer.module.css";
 import { usePageVisible } from '../PageReadiness';
+import { useI18n } from '@/context/I18nContext';
+import { interpolateCount } from '@/utils/analytics/pageView';
 
 /**
  * 底部页脚组件
@@ -18,6 +20,7 @@ import { usePageVisible } from '../PageReadiness';
 const Footer = () => {
     const pathname = usePathname();
     const pageVisible = usePageVisible();
+    const { t, locale } = useI18n();
     const [footerLyric, setFooterLyric] = useState<{
         line: string;
         nextLine: string;
@@ -33,6 +36,7 @@ const Footer = () => {
 
     const [currentYear] = useState<number>(new Date().getFullYear());
     const [shouldStaticOnMobile, setShouldStaticOnMobile] = useState(false);
+    const [visitorCount, setVisitorCount] = useState<number | null>(null);
 
     // NOTE: 在移动端根据页面是否可滚动决定页脚是否固定在底部
     useEffect(() => {
@@ -97,6 +101,20 @@ const Footer = () => {
         };
     }, []);
 
+    // NOTE: 访问统计只展示聚合 UV，不包含任何个人可识别信息；接口失败时直接隐藏
+    useEffect(() => {
+        if (process.env.NEXT_PUBLIC_ANALYTICS_ENABLED === 'false') return;
+        const controller = new AbortController();
+        fetch('/_eo/site-stats', { signal: controller.signal })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((data) => {
+                const count = Number(data?.uv);
+                if (Number.isFinite(count) && count >= 0) setVisitorCount(count);
+            })
+            .catch(() => {});
+        return () => controller.abort();
+    }, []);
+
     const siteName = (siteNameRaw || "WaveYo").trim();
 
     // NOTE: 解析并缓存站点起始年份，用于拼接版权时间段
@@ -119,6 +137,18 @@ const Footer = () => {
 
     // NOTE: 动态组装需要展示的版权与备案项
     const footerItems: React.ReactElement[] = [];
+
+    const visitorText = visitorCount !== null
+        ? interpolateCount(t('Footer.Visitors'), visitorCount, locale)
+        : null;
+
+    if (visitorText) {
+        footerItems.push(
+            <div key="visitors" className={style.miit_item}>
+                <span className={style.visitor_count}>{visitorText}</span>
+            </div>
+        );
+    }
 
     if (copyrightText) {
         footerItems.push(
