@@ -74,15 +74,12 @@ globalThis.STATS_KV = kv;
 const context = { env: {} };
 
 const fakeBlob = {
-  kind: 'blob',
-  async getJson(key) {
-    return /^daily\/\d{4}-\d{2}-\d{2}\.json$/.test(key) ? { pv: 10, uv: 5 } : null;
+  kind: 'blob-bridge',
+  async getDailyMap(dates) {
+    return Object.fromEntries(dates.map((date) => [date, { pv: 10, uv: 5 }]));
   },
-  async putJson() {
-    return { ok: true, status: 200 };
-  },
-  async delete() {
-    return { ok: true, status: 200 };
+  async putDaily() {
+    return { ok: true };
   },
 };
 

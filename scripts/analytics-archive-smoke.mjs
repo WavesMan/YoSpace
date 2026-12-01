@@ -1,11 +1,11 @@
 /**
- * 本文件验证边缘归档流程：日聚合合并、Blob 键布局、三份备份轮转与恢复字段。
+ * 本文件验证边缘归档流程：日聚合合并、桥接请求体、月 HLL 与恢复字段。
  *
  * 文件类型：Node 冒烟测试脚本
  * 用法：node scripts/analytics-archive-smoke.mjs
  *
  * 说明：
- *   - 使用内存 KV 与注入的假 Blob 后端，不访问真实 KV、Blob 或网络。
+ *   - 使用内存 KV、注入的假后端与 mock fetch，不访问真实 KV、Cloud Function 或 Blob。
  *   - 通过 data URL 导入边缘函数真实源码，避免复制归档逻辑。
  */
 
@@ -61,17 +61,13 @@ globalThis.STATS_KV = kv;
 
 const writes = [];
 const fakeBlob = {
-  kind: 'blob',
-  async putJson(key, body) {
-    writes.push({ op: 'put', key, body });
-    return { ok: true, status: 200 };
+  kind: 'blob-bridge',
+  async putDaily(date, daily, snapshot) {
+    writes.push({ date, daily, snapshot });
+    return { ok: true, backend: 'blob', date };
   },
-  async getJson() {
-    return null;
-  },
-  async delete(key) {
-    writes.push({ op: 'delete', key });
-    return { ok: true, status: 200 };
+  async getDailyMap() {
+    return {};
   },
 };
 
@@ -79,37 +75,50 @@ const context = { env: {} };
 
 const report = await archivePending(context, { date: '2026-12-01', backend: fakeBlob });
 assert.equal(report.ok, true);
-assert.equal(report.backend, 'blob');
+assert.equal(report.backend, 'blob-bridge');
 assert.equal(report.archived[0].date, '2026-12-01');
-
-for (const key of ['daily/2026-12-01.json', 'backups/2026-12-01.json', 'current.json']) {
-  assert.ok(
-    writes.some((item) => item.op === 'put' && item.key === key),
-    `应按逻辑键写入 ${key}`
-  );
-}
-assert.ok(
-  writes.some((item) => item.op === 'delete' && item.key === 'backups/2026-11-28.json'),
-  '应删除 3 天前的备份'
-);
+assert.equal(writes.length, 1);
 
 assert.equal(await kv.get('meta_archive_date'), '2026-12-01');
 assert.ok(await kv.get('hll_month_202612_0'), '归档后应更新月 HLL');
 
-const daily = JSON.parse(writes.find((item) => item.key === 'daily/2026-12-01.json').body);
+const { daily, snapshot } = writes[0];
 assert.equal(daily.pv, 3);
 assert.equal(daily.uv, 2);
 assert.deepEqual(daily.paths, { '/blog/a': 2, '/': 1 });
-
-const current = JSON.parse(writes.find((item) => item.key === 'current.json').body);
-assert.equal(current.schemaVersion, 1);
-assert.equal(current.daily.pv, 3);
-assert.equal(current.posts.post_abcd, '5');
-assert.equal(current.kv.post_abcd, '5');
-assert.ok(current.kv.hll_month_202612_0, '当前快照应包含可恢复的月 HLL');
+assert.equal(snapshot.schemaVersion, 1);
+assert.equal(snapshot.daily.pv, 3);
+assert.equal(snapshot.posts.post_abcd, '5');
+assert.equal(snapshot.kv.post_abcd, '5');
+assert.ok(snapshot.kv.hll_month_202612_0, '当前快照应包含可恢复的月 HLL');
 
 const unavailable = await archivePending(context, { date: '2026-12-02' });
 assert.equal(unavailable.ok, false);
-assert.equal(unavailable.error, 'blob_unavailable', '未注入后端且 SDK 不可用时应返回明确错误');
+assert.equal(unavailable.error, 'archive_token_missing', '未配置令牌时应返回明确错误');
+
+// 默认 HTTP 客户端：验证桥接 URL、令牌头与请求体
+const bridgeRequests = [];
+globalThis.fetch = async (url, init = {}) => {
+  bridgeRequests.push({ url: String(url), method: init.method || 'GET', headers: init.headers, body: init.body });
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ ok: true, backend: 'blob', date: '2026-12-01' }),
+  };
+};
+const bridgeContext = {
+  env: { STATS_ARCHIVE_TOKEN: 'test-token' },
+  request: { url: 'https://example.com/' },
+};
+const bridgeReport = await archivePending(bridgeContext, { date: '2026-12-01' });
+assert.equal(bridgeReport.ok, true);
+assert.equal(bridgeRequests.length, 1);
+assert.equal(bridgeRequests[0].url, 'https://example.com/stats-archive');
+assert.equal(bridgeRequests[0].method, 'POST');
+assert.equal(bridgeRequests[0].headers['x-stats-token'], 'test-token');
+const bridgeBody = JSON.parse(bridgeRequests[0].body);
+assert.equal(bridgeBody.date, '2026-12-01');
+assert.equal(bridgeBody.daily.pv, 3);
+assert.equal(bridgeBody.snapshot.daily.pv, 3);
 
 console.log('analytics archive smoke: ok');
