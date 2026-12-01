@@ -16,6 +16,7 @@
     "strip-sourcemaps": "node scripts/strip-sourcemaps.mjs"
   },
   "dependencies": {
+    "@edgeone/pages-blob": "0.0.19",
     "@hello-pangea/dnd": "^18.0.1",
     "dotenv": "^17.4.2",
     "framer-motion": "^12.43.0",
