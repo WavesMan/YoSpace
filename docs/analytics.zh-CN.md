@@ -126,6 +126,32 @@ curl -H "x-stats-token: <STATS_ARCHIVE_TOKEN>" "https://<站点域名>/_eo/archi
 
 ## 本地验证
 
+### 本地预览 UI
+
+`next dev` 不会运行 Edge Function，`/_eo/*` 会返回 404，所以前端默认在开发环境跳过统计。需要本地看效果时：
+
+1. 启动内存 mock 服务：
+
+```bash
+node scripts/analytics-mock-server.mjs
+```
+
+2. 在 `.env.local` 中开启开发上报（不要提交到仓库）：
+
+```bash
+NEXT_PUBLIC_ANALYTICS_DEV=true
+```
+
+3. 另开终端启动站点：
+
+```bash
+pnpm dev
+```
+
+`next.config.ts` 只会在 `NODE_ENV=development` 且该开关为 `true` 时，把 `/_eo/*` 代理到 `127.0.0.1:8788`。mock 数据保存在内存中，重启即清空；生产构建不会注册该代理。
+
+### 自动化检查
+
 ```bash
 node scripts/analytics-smoke.mjs
 node scripts/analytics-archive-smoke.mjs
