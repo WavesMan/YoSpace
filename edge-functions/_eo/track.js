@@ -78,7 +78,10 @@ export const onRequest = async (context) => {
     type,
     slug,
     refHost: resolveRefererHost(request.headers.get('referer') || '', new URL(request.url).host),
-    country: typeof geo.countryCodeAlpha2 === 'string' ? geo.countryCodeAlpha2 : 'unknown',
+    country: typeof geo.countryCodeAlpha2 === 'string' ? geo.countryCodeAlpha2.toUpperCase() : 'unknown',
+    regionCode: typeof geo.regionCode === 'string' ? geo.regionCode.toUpperCase() : '',
+    regionName: typeof geo.regionName === 'string' ? geo.regionName : '',
+    cityName: typeof geo.cityName === 'string' ? geo.cityName : '',
     device: resolveDevice(userAgent),
   };
 

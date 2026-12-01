@@ -6,6 +6,7 @@ import style from "./Footer.module.css";
 import { usePageVisible } from '../PageReadiness';
 import { useI18n } from '@/context/I18nContext';
 import { interpolateCount } from '@/utils/analytics/pageView';
+import Link from '@/components/Common/TransitionLink';
 
 /**
  * 底部页脚组件
@@ -146,7 +147,9 @@ const Footer = () => {
     if (visitorText) {
         footerItems.push(
             <div key="visitors" className={style.miit_item}>
-                <span className={style.visitor_count}>{visitorText}</span>
+                <Link href="/stats" className={`${style.visitor_count} ${style.visitor_link}`}>
+                    {visitorText}
+                </Link>
             </div>
         );
     }

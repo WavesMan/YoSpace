@@ -1,0 +1,56 @@
+/* 排行行样式：卡片与详情弹窗共用 */
+
+.list {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--color-theme-main);
+    opacity: 0.08;
+    pointer-events: none;
+}
+
+.index {
+    position: relative;
+    width: 1.5rem;
+    flex: 0 0 1.5rem;
+    font-size: 0.75rem;
+    color: var(--color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.name {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-small);
+    color: var(--color-text-primary);
+}
+
+.count {
+    position: relative;
+    flex: 0 0 auto;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}

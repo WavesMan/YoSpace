@@ -15,6 +15,8 @@ export const PATH_BUCKET_LIMIT = 200;
 export const REF_BUCKET_LIMIT = 50;
 export const COUNTRY_BUCKET_LIMIT = 100;
 export const DEVICE_BUCKET_LIMIT = 3;
+export const PROVINCE_BUCKET_LIMIT = 40;
+export const CITY_BUCKET_LIMIT = 200;
 export const KV_RETENTION_DAYS = 3;
 export const BACKUP_KEEP_DAYS = 3;
 export const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
@@ -189,7 +191,17 @@ export function resolveDevice(userAgent) {
 
 /** 返回空的日聚合文档。 */
 export function emptyDailyDoc() {
-  return { pv: 0, paths: {}, refs: {}, countries: {}, devices: {}, uv: [] };
+  return {
+    pv: 0,
+    paths: {},
+    refs: {},
+    countries: {},
+    devices: {},
+    provinces: {},
+    cities: {},
+    regionNames: {},
+    uv: [],
+  };
 }
 
 /** 解析 KV 中的日聚合文档，结构异常时回退为空文档。 */
@@ -203,6 +215,9 @@ export function parseDailyDoc(raw) {
       refs: isRecord(value.refs) ? value.refs : {},
       countries: isRecord(value.countries) ? value.countries : {},
       devices: isRecord(value.devices) ? value.devices : {},
+      provinces: isRecord(value.provinces) ? value.provinces : {},
+      cities: isRecord(value.cities) ? value.cities : {},
+      regionNames: isRecord(value.regionNames) ? value.regionNames : {},
       uv: Array.isArray(value.uv) ? value.uv.filter((item) => typeof item === 'string') : [],
     };
   } catch {
@@ -388,6 +403,105 @@ export async function archivePending(context, options = {}) {
   return { ok: archived.every((item) => item.ok), archived };
 }
 
+/**
+ * 汇总统计面板所需数据。
+ *
+ * 今日数据来自 KV，历史日数据来自 COS；只返回聚合结果，
+ * 不包含单个访客、IP 或 User-Agent。
+ */
+export async function buildDashboard(context, days = 14) {
+  const kv = getKv(context);
+  if (!kv) return { ok: false, error: 'kv_missing' };
+
+  const today = formatDate(new Date());
+  const month = today.slice(0, 7).replace('-', '');
+  const todayRaw = await readDailyFromKv(kv, today);
+  const hllAll = await readHllGroup(kv, 'hll_all');
+  const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
+  const postCounters = await listPostCounters(kv);
+
+  const posts = {};
+  for (const [key, value] of Object.entries(postCounters)) {
+    if (key.startsWith('post_')) posts[key.slice(5)] = Number(value) || 0;
+  }
+
+  const cnProvinces = Object.entries(todayRaw.provinces)
+    .map(([code, count]) => ({
+      code,
+      name: todayRaw.regionNames[code] || code,
+      count: Number(count) || 0,
+      cities: Object.entries(todayRaw.cities)
+        .filter(([key]) => key.startsWith(`${code}|`))
+        .map(([key, cityCount]) => ({
+          name: key.slice(code.length + 1),
+          count: Number(cityCount) || 0,
+        }))
+        .sort((left, right) => right.count - left.count)
+        .slice(0, 50),
+    }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 50);
+  const foreignCountries = topEntries(
+    Object.fromEntries(
+      Object.entries(todayRaw.countries).filter(([code]) => code !== 'CN')
+    ),
+    50
+  );
+
+  const dayCount = Math.max(1, Math.min(Number(days) || 14, 30));
+  const dates = Array.from(
+    { length: dayCount },
+    (_, index) => addDays(today, -(dayCount - 1 - index))
+  );
+  const history = (
+    await Promise.all(
+      dates.map(async (date) => {
+        if (date === today) return { date, pv: todayRaw.pv, uv: todayRaw.uv };
+        const cached = await getCosJson(context.env, `stats/daily/${date}.json`);
+        return cached ? { date, pv: Number(cached.pv) || 0, uv: Number(cached.uv) || 0 } : null;
+      })
+    )
+  ).filter(Boolean);
+
+  return {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    today: {
+      date: today,
+      pv: todayRaw.pv,
+      uv: todayRaw.uv,
+      paths: todayRaw.paths,
+      refs: todayRaw.refs,
+      countries: todayRaw.countries,
+      devices: todayRaw.devices,
+    },
+    history,
+    site: { uv: estimateHll(hllAll.registers) },
+    monthly: { month, uv: estimateHll(hllMonth.registers) },
+    posts,
+    topPages: topEntries(todayRaw.paths, 50),
+    sources: topEntries(todayRaw.refs, 50),
+    countries: foreignCountries,
+    devices: topEntries(todayRaw.devices, 5),
+    cnProvinces,
+  };
+}
+
+async function readDailyFromKv(kv, date) {
+  const base = date.replace(/-/g, '');
+  const docs = await Promise.all(
+    Array.from({ length: SHARD_COUNT }, (_, shard) => kv.get(`d_${base}_${shard}`))
+  );
+  return mergeDailyDocs(docs);
+}
+
+function topEntries(map, limit) {
+  return Object.entries(map || {})
+    .map(([name, count]) => ({ name, count: Number(count) || 0 }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, limit);
+}
+
 async function updateDailyDoc(kv, key, input) {
   const doc = parseDailyDoc(await kv.get(key));
   doc.pv += 1;
@@ -395,6 +509,19 @@ async function updateDailyDoc(kv, key, input) {
   incrementBucket(doc.refs, input.refHost, REF_BUCKET_LIMIT);
   incrementBucket(doc.countries, input.country, COUNTRY_BUCKET_LIMIT);
   incrementBucket(doc.devices, input.device, DEVICE_BUCKET_LIMIT);
+
+  // 国内访客额外记录省级行政区与城市，用于面板的两级下钻
+  if (input.country === 'CN') {
+    const regionKey = input.regionCode || input.regionName;
+    if (regionKey) {
+      incrementBucket(doc.provinces, regionKey, PROVINCE_BUCKET_LIMIT);
+      if (input.regionName) doc.regionNames[regionKey] = input.regionName;
+      if (input.cityName) {
+        incrementBucket(doc.cities, `${regionKey}|${input.cityName}`, CITY_BUCKET_LIMIT);
+      }
+    }
+  }
+
   if (!doc.uv.includes(input.identity.uid)) doc.uv.push(input.identity.uid);
   await kv.put(key, JSON.stringify(doc));
 }
@@ -437,6 +564,9 @@ async function archiveDate(context, kv, date) {
     refs: merged.refs,
     countries: merged.countries,
     devices: merged.devices,
+    provinces: merged.provinces,
+    cities: merged.cities,
+    regionNames: merged.regionNames,
   };
   const snapshot = {
     schemaVersion: 1,
@@ -478,6 +608,9 @@ function mergeDailyDocs(docs) {
     refs: {},
     countries: {},
     devices: {},
+    provinces: {},
+    cities: {},
+    regionNames: {},
     uvByShard: [],
   };
   for (const raw of docs) {
@@ -488,6 +621,9 @@ function mergeDailyDocs(docs) {
     mergeCountMap(result.refs, doc.refs);
     mergeCountMap(result.countries, doc.countries);
     mergeCountMap(result.devices, doc.devices);
+    mergeCountMap(result.provinces, doc.provinces);
+    mergeCountMap(result.cities, doc.cities);
+    Object.assign(result.regionNames, doc.regionNames);
     result.uvByShard.push(doc.uv);
   }
   return result;
@@ -593,6 +729,22 @@ async function putCosJson(env, key, body) {
     status: response.status,
     requestId: response.headers.get('x-cos-request-id') || '',
   };
+}
+
+/** 读取 COS 中的 JSON 对象；不存在、未配置或解析失败时返回 null。 */
+async function getCosJson(env, key) {
+  const config = readCosConfig(env);
+  if (!config) return null;
+  const authorization = await createCosAuthorization({ ...config, method: 'GET', key });
+  const response = await fetch(config.urlFor(key), {
+    headers: { Authorization: authorization },
+  });
+  if (!response.ok) return null;
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
 }
 
 async function deleteCosObject(env, key) {

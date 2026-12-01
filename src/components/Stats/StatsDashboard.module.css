@@ -1,0 +1,352 @@
+/* 访问统计面板样式：沿用站点的颜色、字体与圆角变量，保持亮暗主题一致 */
+
+.page {
+    width: min(1200px, 100%);
+    margin: 0 auto;
+    padding: 8rem 1.5rem 12rem;
+    box-sizing: border-box;
+}
+
+.header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 2rem;
+}
+
+.title {
+    margin: 0;
+    font-family: var(--font-family-main);
+    font-size: var(--font-size-large);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-accent-title);
+}
+
+.subtitle {
+    margin: 0.35rem 0 0;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.headerActions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+}
+
+.updated {
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.refresh {
+    min-width: 5.5rem;
+    padding: 0.45rem 1rem;
+    border: 1px solid var(--color-border, rgba(127, 127, 127, 0.3));
+    border-radius: 8px;
+    background: var(--color-bg-card);
+    color: var(--color-text-primary);
+    font: inherit;
+    font-size: var(--font-size-small);
+    cursor: pointer;
+    transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.refresh:hover:not(:disabled) {
+    border-color: var(--color-theme-main);
+    color: var(--color-theme-main);
+}
+
+.refresh:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+
+.refresh:focus-visible {
+    outline: 2px solid var(--color-theme-main);
+    outline-offset: 2px;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.statCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 1rem 1.25rem;
+    border-radius: 12px;
+    background: var(--color-bg-card);
+}
+
+.statLabel {
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.statValue {
+    font-size: 1.9rem;
+    font-weight: var(--font-weight-bold);
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.card {
+    padding: 1.25rem;
+    border-radius: 12px;
+    background: var(--color-bg-card);
+    min-width: 0;
+}
+
+.trendCard {
+    margin-bottom: 1rem;
+}
+
+.cardHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.cardTitle {
+    margin: 0;
+    font-size: var(--font-size-main);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-text-primary);
+}
+
+.legend {
+    display: flex;
+    gap: 0.75rem;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.legendItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.dotPv,
+.dotUv {
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+}
+
+.dotPv {
+    background: var(--color-theme-main);
+}
+
+.dotUv {
+    background: var(--color-text-secondary);
+    opacity: 0.45;
+}
+
+.trend {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.35rem;
+    height: 180px;
+    overflow-x: auto;
+    padding: 0 0 1.4rem;
+}
+
+.trendColumn {
+    flex: 1 0 2rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
+    min-width: 1.8rem;
+}
+
+.trendBars {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    min-height: 0;
+}
+
+.barPv,
+.barUv {
+    width: 38%;
+    border-radius: 3px 3px 0 0;
+    transition: height 0.2s ease;
+}
+
+.barPv {
+    background: var(--color-theme-main);
+}
+
+.barUv {
+    background: var(--color-text-secondary);
+    opacity: 0.45;
+}
+
+.trendLabel {
+    margin-top: 0.35rem;
+    font-size: 0.65rem;
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.grid > .card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+}
+
+.viewAll {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--color-article-link, var(--color-theme-main));
+    font: inherit;
+    font-size: var(--font-size-small);
+    cursor: pointer;
+}
+
+.viewAll:hover {
+    text-decoration: underline;
+}
+
+.viewAll:focus-visible {
+    outline: 2px solid var(--color-theme-main);
+    outline-offset: 2px;
+}
+
+.empty {
+    margin: 0.75rem 0 0;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+.refreshError {
+    margin: 0 0 1rem;
+    font-size: var(--font-size-small);
+    color: var(--color-theme-main);
+}
+
+.errorBox {
+    max-width: 32rem;
+    margin: 4rem auto 0;
+    padding: 1.5rem;
+    border: 1px solid var(--color-theme-main);
+    border-radius: 12px;
+    background: var(--color-bg-card);
+    text-align: center;
+}
+
+.errorBox .subtitle {
+    margin-bottom: 1.25rem;
+}
+
+.skeletonCard {
+    height: 96px;
+    border-radius: 12px;
+    background: var(--color-bg-card);
+    animation: skeletonPulse 1.5s ease-in-out infinite;
+}
+
+.skeletonBlock {
+    height: 240px;
+    margin-bottom: 1rem;
+    border-radius: 12px;
+    background: var(--color-bg-card);
+    animation: skeletonPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes skeletonPulse {
+    0%,
+    100% {
+        opacity: 0.55;
+    }
+
+    50% {
+        opacity: 1;
+    }
+}
+
+@media (max-width: 900px) {
+    .cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .grid {
+        grid-template-columns: 1fr;
+    }
+
+    .grid > .card:last-child:nth-child(odd) {
+        grid-column: auto;
+    }
+}
+
+@media (max-width: 768px) {
+    .page {
+        padding: 6.5rem 1rem 10rem;
+    }
+
+    .headerActions {
+        align-items: flex-start;
+    }
+
+    .trend {
+        height: 140px;
+        overflow-x: visible;
+    }
+
+    /* 窄屏只展示最近 7 天，完整 30 天通过弹窗查看，避免横向滚动 */
+    .trendColumn:nth-last-child(n + 8) {
+        display: none;
+    }
+
+    .title {
+        font-size: var(--font-size-medium);
+    }
+}
+
+@media (max-width: 480px) {
+    .cards {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .skeletonCard,
+    .skeletonBlock {
+        animation: none;
+    }
+
+    .barPv,
+    .barUv,
+    .refresh {
+        transition: none;
+    }
+}

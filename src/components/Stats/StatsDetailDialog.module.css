@@ -1,0 +1,50 @@
+/* 排行详情弹窗：固定搜索栏 + 可滚动列表 */
+
+.searchRow {
+    flex: 0 0 auto;
+    padding: 0.75rem 1.25rem 0;
+}
+
+.search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-border, rgba(127, 127, 127, 0.3));
+    border-radius: 8px;
+    background: var(--color-bg);
+    color: var(--color-text-primary);
+    font: inherit;
+    font-size: var(--font-size-small);
+}
+
+.search::placeholder {
+    color: var(--color-text-secondary);
+}
+
+.search:focus-visible {
+    outline: 2px solid var(--color-theme-main);
+    outline-offset: 2px;
+}
+
+.body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.75rem 1.25rem 1.25rem;
+}
+
+.empty {
+    margin: 0.75rem 0 0;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+@media (max-width: 640px) {
+    .searchRow {
+        padding: 0.65rem 1rem 0;
+    }
+
+    .body {
+        padding: 0.65rem 1rem 1rem;
+    }
+}

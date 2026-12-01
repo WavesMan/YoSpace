@@ -1,0 +1,50 @@
+/* 每日趋势详情弹窗：可滚动的数据表 */
+
+.body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.75rem 1.25rem 1.25rem;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--font-size-small);
+}
+
+.th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 0.5rem;
+    background: var(--color-bg-card);
+    border-bottom: 1px solid var(--color-border, rgba(127, 127, 127, 0.2));
+    color: var(--color-text-secondary);
+    font-weight: var(--font-weight-normal);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.td {
+    padding: 0.45rem 0.5rem;
+    border-bottom: 1px solid var(--color-border, rgba(127, 127, 127, 0.12));
+    color: var(--color-text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.number {
+    text-align: right;
+}
+
+.empty {
+    margin: 0.75rem 0 0;
+    font-size: var(--font-size-small);
+    color: var(--color-text-secondary);
+}
+
+@media (max-width: 640px) {
+    .body {
+        padding: 0.65rem 1rem 1rem;
+    }
+}
