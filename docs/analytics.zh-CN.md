@@ -20,7 +20,7 @@ edge-functions/_eo/
   post-stats.js    # GET /_eo/post-stats?slug=
   archive.js       # GET|POST /_eo/archive?token=
 
-functions/stats-archive/index.js  # Cloud Function：Blob 归档读写
+cloud-functions/stats-archive/index.js  # Cloud Function：Blob 归档读写
 
 src/utils/analytics/pageView.ts        # 页面类型识别
 src/components/Common/AnalyticsTracker.tsx
@@ -52,7 +52,8 @@ Footer      → GET /_eo/site-stats
 
 访问 `/stats`，或点击 Footer 的「本站有 xxx 人来访过」进入。
 
-- 概览卡片：累计访客、今日 PV/UV、本月 UV。
+- 概览卡片：累计访客、今日 PV/UV、本月 UV；月 UV 实时更新，跨日重复访客仍去重。
+- 热门页面、来源、设备、省份/城市与国外国家统一按北京时间最近 30 天聚合（含今日），页面标明起止日期；文章阅读量保持累计口径。
 - 访问趋势：PV/UV 双曲线图，卡片展示最近 14 天，「查看全部」弹窗展示完整 30 天曲线；鼠标悬浮、触摸或键盘左右移动可读取同一日期的两条数据，图例同时显示最新值。
 - 热门页面、来源渠道、设备、文章阅读排行：卡片只展示前 5 项，更多数据在弹窗中滚动查看。
 - 热门页面与文章阅读排行支持点击名称在新标签页打开对应页面；名称后的 ↗ 表示新标签页。
@@ -108,18 +109,22 @@ meta_archive_date
 Edge Functions 是 V8 运行时且不支持 npm，`@edgeone/pages-blob` 只能用于 Cloud Functions。因此归档拆成两步：
 
 1. 边缘函数在 `archivePending` 中完成 KV 聚合，向 `/stats-archive` POST `{ date, daily, snapshot }`。
-2. `functions/stats-archive/index.js` 校验 `x-stats-token`，用 Blob SDK 写入 `daily/`、`backups/`、`current.json`，并删除 3 天前的备份。
+2. `cloud-functions/stats-archive/index.js` 校验 `x-stats-token`，用 Blob SDK 写入 `daily/`、`backups/`、`current.json`，并删除 3 天前的备份。
 
-面板历史由 `GET /stats-archive?from=&to=` 一次取回日期范围内的 PV/UV；桥接失败时自动退回 KV 中最近 3 天的数据。
+面板历史由 `GET /stats-archive?from=&to=` 一次取回日期范围内的 PV/UV 和完整聚合维度，合并今日 KV。每个日期优先读取 Blob，缺失或失败时读取仍保留的该日 KV，避免重复计数。读取失败通过 `errors` 返回；无法从 KV 恢复的日期进入面板 `historyStatus.unavailableDates`，前端提示历史统计不完整。对象不存在与读取失败分别处理。
 
 `STATS_ARCHIVE_URL` 默认使用同源 `/stats-archive`。如果 Cloud Function 不在同一域名下，填完整 URL。
+
+Maker 按 `cloud-functions/` 目录注册 Node.js 云函数，`functions/` 不是此入口的正确目录。归档入口必须为 `cloud-functions/stats-archive/index.js`，对应 URL 仍是 `/stats-archive`。官方路由约定见 https://makers.edgeone.link/document/node-functions 。
+
+部署后可只读执行 `GET /stats-archive?from=YYYY-MM-DD&to=YYYY-MM-DD`，令牌放在 `x-stats-token` 请求头。该接口应返回 JSON；若返回 Next.js 的 HTML 404 页面，先检查部署产物是否包含云函数入口及路由，不要将其判断为 Blob 对象不存在。`/_eo/archive` 即使使用 GET 也会归档写入，不属于只读验证。
 
 ## 归档与保留
 
 - 首次访问触发懒归档，不依赖定时任务；边缘函数只负责 KV 聚合，Blob 写入由 Cloud Function 完成。
-- 默认归档最近尚未归档的自然日，最多回补 3 天。
+- 自动分页扫描实际存在的 KV 日分片，从最早积压日期开始，每次最多归档 3 个日期；后续访问继续处理剩余日期，不再限制只能回补最近 3 天。首次启用同样会发现旧分片。
 - Cloud Function 每次成功归档后删除 `backups/<date-3>.json`，保留最近 3 天备份。
-- 只有桥接返回成功后，边缘函数才更新 `meta_archive_date`；KV 日分片保留 3 天，之后由归档流程清理。
+- 只有桥接返回成功后才推进 `meta_archive_date`，补旧日期不会倒退水位；仅清理本次成功归档且已超过 KV 保留期的该日分片，失败日期保留等待重试。手动归档只接受已结束的自然日。
 - 手动补归档（推荐把令牌放在请求头，避免出现在访问日志里）：
 
 ```bash
@@ -184,7 +189,7 @@ EdgeOne Makers 的存储按运行时分工：
 
 ### 面板只有最近几天
 
-历史趋势由 Cloud Function 从 Blob 读取；桥接未配置、失败或某天尚未归档时，面板会退回 KV 中最近 3 天的数据。先确认 `STATS_ARCHIVE_TOKEN` 已配置，再手动调用一次归档接口检查桥接返回。
+历史趋势由 Cloud Function 从 Blob 读取；桥接未配置、失败或某天尚未归档时，面板会退回仍保留的该日 KV 数据。先用只读桥接 GET 确认返回 JSON，再检查 `errors` 和 `historyStatus`；如需执行补归档，使用 `/_eo/archive`，它会产生写入。
 
 ### 上报成功但计数不变
 
@@ -192,7 +197,7 @@ EdgeOne Makers 的存储按运行时分工：
 
 ### 关于 Blob 存储
 
-Blob 是 **Cloud Functions** 的能力，SDK `@edgeone/pages-blob` 依赖 Node 运行时；Edge Functions 是 V8 运行时且不支持 npm，不能直接加载。归档因此通过 `functions/stats-archive` 桥接：边缘函数只负责 KV 聚合与 HTTP 调用，Blob 读写全部在 Cloud Function 内完成。
+Blob 是 **Cloud Functions** 的能力，SDK `@edgeone/pages-blob` 依赖 Node 运行时；Edge Functions 是 V8 运行时且不支持 npm，不能直接加载。归档因此通过 `cloud-functions/stats-archive` 桥接：边缘函数只负责 KV 聚合与 HTTP 调用，Blob 读写全部在 Cloud Function 内完成。
 
 ### `/_eo/dashboard` 或 `/_eo/track` 返回 545
 
@@ -229,6 +234,7 @@ pnpm dev
 ```bash
 node scripts/analytics-smoke.mjs
 node scripts/analytics-archive-smoke.mjs
+node --test scripts/analytics-regression.test.mjs
 pnpm exec vitest run src/utils/analytics/pageView.test.ts src/components/Common/Footer/Footer.test.tsx
 pnpm lint
 pnpm build
@@ -242,6 +248,6 @@ pnpm build
 - KV 读改写不是原子操作，多边缘节点并发时可能少量少计。
 - EdgeOne 的边缘函数日志仍在规划中，归档失败主要通过接口返回的诊断字段排查。
 - 未在本地验证 Next.js 路由与 `/_eo/*` 的实际优先级；部署后需确认请求确实进入边缘函数。
-- 归档依赖 Cloud Function 桥接；Cloud Function 或 Blob 不可用时，面板退回 KV 最近 3 天，数据保留在 KV 中等待重试。
+- 归档依赖 Cloud Function 桥接；Cloud Function 或 Blob 不可用时，面板读取查询范围内仍保留的 KV 分片，数据保留在 KV 中等待重试。
 - 桥接比直接写对象存储多一次网络往返；归档在 `waitUntil` 中执行，不阻塞页面响应。
 - Cloud Function 的归档请求体限制为 2 MB，历史读取范围最多 31 天。
