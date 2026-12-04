@@ -38,6 +38,8 @@ interface DashboardData {
     devices: Record<string, number>;
   };
   history: DailyPoint[];
+  range?: { from: string; to: string; days: number; timeZone: string };
+  historyStatus?: { complete: boolean; unavailableDates: string[] };
   site: { uv: number };
   monthly: { month: string; uv: number };
   posts: Record<string, number>;
@@ -372,6 +374,9 @@ export default function StatsDashboard({ posts }: StatsDashboardProps) {
       </header>
 
       {refreshError ? <p className={style.refreshError} role="status">{t('Stats.RefreshError')}</p> : null}
+      {data.historyStatus?.complete === false ? (
+        <p className={style.refreshError} role="status">{t('Stats.HistoryIncomplete')}</p>
+      ) : null}
 
       <div className={style.cards}>
         <StatCard label={t('Stats.TotalVisitors')} value={formatNumber(data.site.uv)} />
@@ -415,6 +420,11 @@ export default function StatsDashboard({ posts }: StatsDashboardProps) {
         />
       </section>
 
+      <p className={style.subtitle}>
+        {t('Stats.RankingRange')
+          .replace('{from}', data.range?.from || data.today.date)
+          .replace('{to}', data.range?.to || data.today.date)}
+      </p>
       <div className={style.grid}>
         <RankList
           title={t('Stats.TopPages')}

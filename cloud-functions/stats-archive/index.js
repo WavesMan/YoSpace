@@ -1,7 +1,7 @@
 /**
  * 本文件实现统计归档桥接云函数，路由为 GET|POST /stats-archive。
  *
- * 文件类型：Cloud Function（Node 运行时）
+ * 文件类型：Cloud Function（Node 运行时，必须位于 cloud-functions/ 目录）
  * 用法：
  *   - POST：边缘函数把已聚合好的日快照写入 Blob。
  *   - GET：统计面板按日期范围读取 Blob 中的日文档。
@@ -80,18 +80,32 @@ async function archiveDaily(store, date, daily, snapshot) {
 
 /** 读取日期范围内的日文档；缺失的日期直接省略。 */
 async function readDailyRange(store, dates) {
+  const errors = {};
   const entries = await Promise.all(
     dates.map(async (date) => {
       try {
         const value = await store.get(`daily/${date}.json`, { type: 'json' });
         if (!value) return null;
-        return [date, { pv: Number(value.pv) || 0, uv: Number(value.uv) || 0 }];
-      } catch {
+        if (!Number.isFinite(value.pv) || !Number.isFinite(value.uv)) {
+          errors[date] = 'invalid_daily_document';
+          return null;
+        }
+        // 仅返回聚合维度，快照中的 KV/HLL 和访客标识不进入公开面板。
+        return [date, {
+          pv: value.pv, uv: value.uv,
+          paths: value.paths || {}, refs: value.refs || {},
+          countries: value.countries || {}, devices: value.devices || {},
+          provinces: value.provinces || {}, cities: value.cities || {},
+          regionNames: value.regionNames || {},
+        }];
+      } catch (error) {
+        errors[date] = 'blob_read_failed';
+        console.error('统计归档读取失败', { stage: 'daily_read', date, name: error?.name || 'Error' });
         return null;
       }
     })
   );
-  return Object.fromEntries(entries.filter(Boolean));
+  return { days: Object.fromEntries(entries.filter(Boolean)), errors };
 }
 
 async function handlePost(request, env, store) {
@@ -130,8 +144,8 @@ async function handleGet(request, store) {
     if (dates.length > MAX_RANGE_DAYS) return jsonResponse({ ok: false, error: 'range_too_large' }, 400);
   }
 
-  const days = await readDailyRange(store, dates);
-  return jsonResponse({ ok: true, backend: 'blob', days });
+  const result = await readDailyRange(store, dates);
+  return jsonResponse({ ok: true, backend: 'blob', ...result });
 }
 
 /** 校验令牌并分发请求。 */

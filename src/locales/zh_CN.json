@@ -76,6 +76,8 @@
         "Error": "统计数据加载失败",
         "Retry": "重试",
         "RefreshError": "刷新失败，当前显示上次数据",
+        "HistoryIncomplete": "部分历史统计暂时无法读取，当前趋势、排行和地区分布可能不完整，请稍后刷新。",
+        "RankingRange": "页面、来源、设备与地区：{from} 至 {to}（北京时间，最近 30 天）；文章阅读量为累计值。",
         "Empty": "暂无数据",
         "TotalVisitors": "累计访客",
         "TodayPV": "今日浏览量（PV）",

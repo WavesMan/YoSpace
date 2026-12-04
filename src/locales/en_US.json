@@ -76,6 +76,8 @@
         "Error": "Failed to load statistics",
         "Retry": "Retry",
         "RefreshError": "Refresh failed; showing previous data",
+        "HistoryIncomplete": "Some historical statistics are unavailable. Trends, rankings and regions may be incomplete. Please refresh later.",
+        "RankingRange": "Pages, sources, devices and regions: {from} to {to} (UTC+8, last 30 days). Article reads are lifetime totals.",
         "Empty": "No data yet",
         "TotalVisitors": "Total visitors",
         "TodayPV": "Page views today (PV)",

@@ -6,8 +6,8 @@
  *   const data = await fetch('/_eo/dashboard').then((res) => res.json());
  *
  * 返回：
- *   - 今日 PV/UV、热门页面、来源、国家、设备
- *   - 最近 14 天趋势
+ *   - 今日 PV/UV，最近 30 天热门页面、来源、国家、设备
+ *   - 最近 30 天趋势与历史读取完整性
  *   - 累计与本月 UV（HLL 估算）
  *   - 文章阅读量（按 slug 哈希）
  *

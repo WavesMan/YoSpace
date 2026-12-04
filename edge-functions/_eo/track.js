@@ -94,7 +94,12 @@ export const onRequest = async (context) => {
   const now = Date.now();
   if (now - lastArchiveCheckAt > ARCHIVE_CHECK_INTERVAL_MS) {
     lastArchiveCheckAt = now;
-    const archiveTask = archivePending(context).catch((error) => {
+    const archiveTask = archivePending(context).then((report) => {
+      if (!report.ok) {
+        const failed = report.archived?.find((item) => !item.ok);
+        console.error('统计归档失败', { date: failed?.date, stage: failed?.stage, error: report.error || failed?.error });
+      }
+    }).catch((error) => {
       console.error('analytics: archive check failed', error?.message || 'unknown');
     });
     if (typeof waitUntil === 'function') waitUntil(archiveTask);

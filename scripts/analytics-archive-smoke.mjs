@@ -17,6 +17,7 @@ const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('b
 const analytics = await import(moduleUrl);
 
 const { archivePending } = analytics;
+const date = analytics.addDays(analytics.formatDate(new Date()), -1);
 
 /** 最小内存 KV，实现归档流程会用到的 get/put/delete/list。 */
 class MemoryKv {
@@ -46,7 +47,7 @@ class MemoryKv {
 
 const kv = new MemoryKv();
 await kv.put(
-  'd_20261201_0',
+  `d_${date.replace(/-/g, '')}_0`,
   JSON.stringify({
     pv: 3,
     paths: { '/blog/a': 2, '/': 1 },
@@ -73,14 +74,15 @@ const fakeBlob = {
 
 const context = { env: {} };
 
-const report = await archivePending(context, { date: '2026-12-01', backend: fakeBlob });
+const report = await archivePending(context, { date, backend: fakeBlob });
 assert.equal(report.ok, true);
 assert.equal(report.backend, 'blob-bridge');
-assert.equal(report.archived[0].date, '2026-12-01');
+assert.equal(report.archived[0].date, date);
 assert.equal(writes.length, 1);
 
-assert.equal(await kv.get('meta_archive_date'), '2026-12-01');
-assert.ok(await kv.get('hll_month_202612_0'), '归档后应更新月 HLL');
+assert.equal(await kv.get('meta_archive_date'), date);
+const monthKey = `hll_month_${date.slice(0, 7).replace('-', '')}_0`;
+assert.ok(await kv.get(monthKey), '归档后应更新月 HLL');
 
 const { daily, snapshot } = writes[0];
 assert.equal(daily.pv, 3);
@@ -90,7 +92,7 @@ assert.equal(snapshot.schemaVersion, 1);
 assert.equal(snapshot.daily.pv, 3);
 assert.equal(snapshot.posts.post_abcd, '5');
 assert.equal(snapshot.kv.post_abcd, '5');
-assert.ok(snapshot.kv.hll_month_202612_0, '当前快照应包含可恢复的月 HLL');
+assert.ok(snapshot.kv[monthKey], '当前快照应包含可恢复的月 HLL');
 
 const unavailable = await archivePending(context, { date: '2026-12-02' });
 assert.equal(unavailable.ok, false);
@@ -103,21 +105,21 @@ globalThis.fetch = async (url, init = {}) => {
   return {
     ok: true,
     status: 200,
-    json: async () => ({ ok: true, backend: 'blob', date: '2026-12-01' }),
+    json: async () => ({ ok: true, backend: 'blob', date }),
   };
 };
 const bridgeContext = {
   env: { STATS_ARCHIVE_TOKEN: 'test-token' },
   request: { url: 'https://example.com/' },
 };
-const bridgeReport = await archivePending(bridgeContext, { date: '2026-12-01' });
+const bridgeReport = await archivePending(bridgeContext, { date });
 assert.equal(bridgeReport.ok, true);
 assert.equal(bridgeRequests.length, 1);
 assert.equal(bridgeRequests[0].url, 'https://example.com/stats-archive');
 assert.equal(bridgeRequests[0].method, 'POST');
 assert.equal(bridgeRequests[0].headers['x-stats-token'], 'test-token');
 const bridgeBody = JSON.parse(bridgeRequests[0].body);
-assert.equal(bridgeBody.date, '2026-12-01');
+assert.equal(bridgeBody.date, date);
 assert.equal(bridgeBody.daily.pv, 3);
 assert.equal(bridgeBody.snapshot.daily.pv, 3);
 

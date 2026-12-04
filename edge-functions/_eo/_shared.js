@@ -18,6 +18,7 @@ export const DEVICE_BUCKET_LIMIT = 3;
 export const PROVINCE_BUCKET_LIMIT = 40;
 export const CITY_BUCKET_LIMIT = 200;
 export const KV_RETENTION_DAYS = 3;
+export const ARCHIVE_BATCH_DAYS = 3;
 export const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 export const DEFAULT_SALT = 'yo-space-analytics-v1';
 
@@ -365,6 +366,7 @@ export async function recordPageView(kv, input) {
   const tasks = [
     updateDailyDoc(kv, dayKey, input),
     updateHll(kv, `hll_all_${input.identity.shard}`, input.identity.hashBytes),
+    updateHll(kv, `hll_month_${input.month}_${input.identity.shard}`, input.identity.hashBytes),
   ];
   if (input.type === 'post' && input.slug) {
     tasks.push(updatePostCounter(kv, input.slug));
@@ -373,7 +375,7 @@ export async function recordPageView(kv, input) {
 }
 
 /**
- * 归档最近尚未归档的自然日。
+ * 从 KV 分页发现尚未归档的完整自然日，每次最多处理三个日期。
  *
  * 由首次访问触发，不依赖定时任务；归档成功后更新 meta_archive_date，
  * 并保留最近 KV_RETENTION_DAYS 天的日分片。
@@ -387,33 +389,35 @@ export async function archivePending(context, options = {}) {
 
   const today = formatDate(new Date());
   if (options.date) {
+    if (options.date >= today) return { ok: false, error: 'archive_date_not_finished' };
     const result = await archiveDate(kv, options.date, backend);
     return { ok: result.ok, backend: backend.kind, archived: [result] };
   }
 
   const yesterday = addDays(today, -1);
-  let last = await kv.get('meta_archive_date');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(last || '')) last = addDays(yesterday, -1);
-  if (last >= yesterday) return { ok: true, backend: backend.kind, skipped: true, archived: [] };
-
-  const earliest = addDays(yesterday, -(KV_RETENTION_DAYS - 1));
-  const start = addDays(last, 1) < earliest ? earliest : addDays(last, 1);
+  const last = await kv.get('meta_archive_date');
+  const cutoff = addDays(today, -KV_RETENTION_DAYS);
+  // 从实际分片发现积压，避免首次启用或故障超过三天后跳过旧数据。
+  const pending = (await listDailyDates(kv)).filter(
+    (date) => date <= yesterday && (!last || date > last || date <= cutoff)
+  );
   const archived = [];
-  for (let date = start; date <= yesterday; date = addDays(date, 1)) {
+  for (const date of pending.slice(0, ARCHIVE_BATCH_DAYS)) {
     const result = await archiveDate(kv, date, backend);
     archived.push(result);
     if (!result.ok) break;
   }
-  // 只有确认归档成功的日期才允许清理分片，避免归档失败后丢数据
-  const lastArchived = await kv.get('meta_archive_date');
-  await deleteOldShards(kv, today, lastArchived);
-  return { ok: archived.every((item) => item.ok), backend: backend.kind, archived };
+  return {
+    ok: archived.every((item) => item.ok), backend: backend.kind, archived,
+    remaining: pending.length - archived.filter((item) => item.ok).length,
+  };
 }
 
 /**
  * 汇总统计面板所需数据。
  *
- * 今日数据来自 KV，历史日数据来自 Blob；只返回聚合结果，
+ * 今日数据来自 KV，历史日数据来自 Blob；排行按查询日期范围合并，
+ * historyStatus 标明无法恢复的读取失败日期。只返回聚合结果，
  * 不包含单个访客、IP 或 User-Agent。
  */
 export async function buildDashboard(context, days = 14, options = {}) {
@@ -425,6 +429,10 @@ export async function buildDashboard(context, days = 14, options = {}) {
   const todayRaw = await readDailyFromKv(kv, today);
   const hllAll = await readHllGroup(kv, 'hll_all');
   const hllMonth = await readHllGroup(kv, `hll_month_${month}`);
+  // 兼容升级前已经采集、但尚未进入月 HLL 的今日访客。
+  for (const visitors of todayRaw.uvByShard) {
+    for (const uid of visitors) addHllHash(hllMonth.registers, hexToBytes(uid));
+  }
   const postCounters = await listPostCounters(kv);
   const archive = options.backend || createHttpArchive(context);
 
@@ -433,12 +441,41 @@ export async function buildDashboard(context, days = 14, options = {}) {
     if (key.startsWith('post_')) posts[key.slice(5)] = Number(value) || 0;
   }
 
-  const cnProvinces = Object.entries(todayRaw.provinces)
+  const dayCount = Math.max(1, Math.min(Number(days) || 14, 30));
+  const dates = Array.from({ length: dayCount }, (_, index) => addDays(today, -(dayCount - 1 - index)));
+  const historicalDates = dates.filter((date) => date !== today);
+  const archived = archive ? await archive.getDailyMap(historicalDates) : null;
+  const totals = emptyDailyDoc();
+  const unavailableDates = [];
+  const history = [];
+  const dailyDocs = await Promise.all(dates.map(async (date) => {
+    let daily = date === today ? todayRaw : archived?.days?.[date];
+    if (!daily) {
+      // KV 尚未清理的积压日期也可读，不再限制为最近三天。
+      const recent = await readDailyFromKv(kv, date);
+      if (recent.pv > 0) daily = recent;
+    }
+    return daily;
+  }));
+  for (const [index, date] of dates.entries()) {
+    const daily = dailyDocs[index];
+    if (!daily) {
+      if (!archived || archived.errors?.[date]) unavailableDates.push(date);
+      continue;
+    }
+    history.push({ date, pv: Number(daily.pv) || 0, uv: Number(daily.uv) || 0 });
+    for (const field of ['paths', 'refs', 'countries', 'devices', 'provinces', 'cities']) {
+      mergeCountMap(totals[field], daily[field] || {});
+    }
+    Object.assign(totals.regionNames, daily.regionNames || {});
+  }
+
+  const cnProvinces = Object.entries(totals.provinces)
     .map(([code, count]) => ({
       code,
-      name: todayRaw.regionNames[code] || code,
+      name: totals.regionNames[code] || code,
       count: Number(count) || 0,
-      cities: Object.entries(todayRaw.cities)
+      cities: Object.entries(totals.cities)
         .filter(([key]) => key.startsWith(`${code}|`))
         .map(([key, cityCount]) => ({
           name: key.slice(code.length + 1),
@@ -451,32 +488,10 @@ export async function buildDashboard(context, days = 14, options = {}) {
     .slice(0, 50);
   const foreignCountries = topEntries(
     Object.fromEntries(
-      Object.entries(todayRaw.countries).filter(([code]) => code !== 'CN')
+      Object.entries(totals.countries).filter(([code]) => code !== 'CN')
     ),
     50
   );
-
-  const dayCount = Math.max(1, Math.min(Number(days) || 14, 30));
-  const dates = Array.from(
-    { length: dayCount },
-    (_, index) => addDays(today, -(dayCount - 1 - index))
-  );
-  const archived = archive ? await archive.getDailyMap(dates) : null;
-  const history = (
-    await Promise.all(
-      dates.map(async (date) => {
-        if (date === today) return { date, pv: todayRaw.pv, uv: todayRaw.uv };
-        const cached = archived?.[date];
-        if (cached) return { date, pv: Number(cached.pv) || 0, uv: Number(cached.uv) || 0 };
-        // 归档尚未完成或桥接不可用时，退回归档保留期内的 KV 数据
-        if (date >= addDays(today, -KV_RETENTION_DAYS)) {
-          const recent = await readDailyFromKv(kv, date);
-          if (recent.pv > 0) return { date, pv: recent.pv, uv: recent.uv };
-        }
-        return null;
-      })
-    )
-  ).filter(Boolean);
 
   return {
     ok: true,
@@ -491,13 +506,15 @@ export async function buildDashboard(context, days = 14, options = {}) {
       devices: todayRaw.devices,
     },
     history,
+    range: { from: dates[0], to: today, days: dayCount, timeZone: 'Asia/Shanghai' },
+    historyStatus: { complete: unavailableDates.length === 0, unavailableDates },
     site: { uv: estimateHll(hllAll.registers) },
     monthly: { month, uv: estimateHll(hllMonth.registers) },
     posts,
-    topPages: topEntries(todayRaw.paths, 50),
-    sources: topEntries(todayRaw.refs, 50),
+    topPages: topEntries(totals.paths, 50),
+    sources: topEntries(totals.refs, 50),
     countries: foreignCountries,
-    devices: topEntries(todayRaw.devices, 5),
+    devices: topEntries(totals.devices, 5),
     cnProvinces,
   };
 }
@@ -559,7 +576,6 @@ async function archiveDate(kv, date, backend) {
     Array.from({ length: SHARD_COUNT }, (_, shard) => kv.get(`d_${base}_${shard}`))
   );
   if (docs.every((raw) => !raw)) {
-    await kv.put('meta_archive_date', date);
     return { date, ok: true, backend: backend.kind, skipped: true };
   }
 
@@ -613,7 +629,12 @@ async function archiveDate(kv, date, backend) {
       detail: result.detail,
     };
   }
-  await kv.put('meta_archive_date', date);
+  const last = await kv.get('meta_archive_date');
+  if (!last || date > last) await kv.put('meta_archive_date', date);
+  // 仅删除本次确认写入成功的旧日期，绝不凭全局水位删除其他日期。
+  if (date <= addDays(formatDate(new Date()), -KV_RETENTION_DAYS)) {
+    await Promise.all(Array.from({ length: SHARD_COUNT }, (_, shard) => kv.delete(`d_${base}_${shard}`)));
+  }
   return { date, ok: true, backend: backend.kind };
 }
 
@@ -702,15 +723,22 @@ async function listPostCounters(kv) {
   return posts;
 }
 
-async function deleteOldShards(kv, today, lastArchived) {
-  const cutoffDate = addDays(today, -KV_RETENTION_DAYS);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(lastArchived || '') || lastArchived < cutoffDate) return;
-  const cutoff = cutoffDate.replace(/-/g, '');
-  await Promise.all(
-    Array.from({ length: SHARD_COUNT }, (_, shard) =>
-      kv.delete(`d_${cutoff}_${shard}`).catch(() => {})
-    )
-  );
+/** 分页列举实际日分片，不依赖归档水位推断数据是否存在。 */
+async function listDailyDates(kv) {
+  const dates = new Set();
+  let cursor;
+  while (true) {
+    const result = await kv.list({ prefix: 'd_', limit: 256, ...(cursor ? { cursor } : {}) });
+    const keys = result?.keys || [];
+    for (const item of keys) {
+      const match = (typeof item === 'string' ? item : item.key)?.match(/^d_(\d{4})(\d{2})(\d{2})_[0-7]$/);
+      if (match) dates.add(`${match[1]}-${match[2]}-${match[3]}`);
+    }
+    if (result?.complete || keys.length === 0) break;
+    const last = keys[keys.length - 1];
+    cursor = result.cursor || (typeof last === 'string' ? last : last.key);
+  }
+  return [...dates].sort();
 }
 
 // =============================================================================
@@ -744,7 +772,7 @@ function createHttpArchive(context) {
           body: JSON.stringify({ date, daily, snapshot }),
         });
         const result = await response.json().catch(() => null);
-        if (result && typeof result.ok === 'boolean') return result;
+        if (result && typeof result.ok === 'boolean' && (!result.ok || response.ok)) return result;
         return { ok: false, error: `archive_bridge_http_${response.status}` };
       } catch (error) {
         return { ok: false, error: 'archive_bridge_request_failed', detail: error?.message || 'unknown' };
@@ -762,7 +790,7 @@ function createHttpArchive(context) {
         });
         if (!response.ok) return null;
         const result = await response.json().catch(() => null);
-        return result?.ok && result.days ? result.days : null;
+        return result?.ok && result.days ? { days: result.days, errors: result.errors || {} } : null;
       } catch {
         return null;
       }

@@ -76,7 +76,7 @@ const context = { env: {} };
 const fakeBlob = {
   kind: 'blob-bridge',
   async getDailyMap(dates) {
-    return Object.fromEntries(dates.map((date) => [date, { pv: 10, uv: 5 }]));
+    return { days: Object.fromEntries(dates.map((date) => [date, { pv: 10, uv: 5 }])), errors: {} };
   },
   async putDaily() {
     return { ok: true };
